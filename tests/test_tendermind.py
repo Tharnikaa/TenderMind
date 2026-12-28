@@ -92,7 +92,7 @@ def test_match_requirements_rules() -> None:
         "Not satisfied",
         "Satisfied",
         "Not satisfied",
-        "Needs verification",
+        "Check manually",
     ]
 
 
@@ -297,3 +297,96 @@ def test_no_api_keys_in_repo() -> None:
         content = path.read_text(encoding="utf-8", errors="ignore")
         for pattern in key_patterns:
             assert not pattern.search(content), f"Potential API key found in {path}"
+
+
+def test_other_excluded_from_score_and_unverified_clause() -> None:
+    report = [{"type": "turnover", "status": "Satisfied", "mandatory": True} for _ in range(5)]
+    report.append({"type": "other", "status": "Check manually", "mandatory": False})
+    summary = match.score_report(report)
+    assert summary["score"] == 100.0
+    assert summary["total"] == 5
+    assert summary["listed"] is True
+
+    company = {"turnover": 8000000}
+    unverified_req = {
+        "type": "turnover",
+        "text": "Hallucinated turnover",
+        "page": 1,
+        "mandatory": True,
+        "value": 5000000,
+        "verified": False,
+    }
+    evaluated = match.evaluate_requirement(unverified_req, company)
+    assert evaluated["status"] == "Needs verification"
+
+
+def test_certificate_normalized_matching_and_missing() -> None:
+    company = {"certificates": [{"name": "ISO 9001", "expires": "2027-06-30"}]}
+    reqs = [
+        {"type": "certificate", "text": "ISO-9001", "page": 1, "mandatory": True, "value": "ISO-9001"},
+        {"type": "certificate", "text": "ISO", "page": 1, "mandatory": True, "value": "ISO"},
+        {"type": "certificate", "text": "GST registration", "page": 1, "mandatory": True, "value": "GST registration"},
+    ]
+    report = match.match_requirements(reqs, company, today=date(2026, 12, 28))
+    assert [r["status"] for r in report] == ["Satisfied", "Missing", "Missing"]
+    summary = match.score_report(report)
+    assert summary["mandatory_failed"] is False
+
+
+def test_scanned_pdf_raises_clear_error() -> None:
+    doc = pymupdf.open()
+    doc.new_page()
+    blank_pdf = doc.tobytes()
+    doc.close()
+
+    with pytest.raises(ValueError, match="No selectable text"):
+        extract.extract_requirements(blank_pdf)
+
+
+def test_discover_filters_stale_and_list_pages() -> None:
+    assert discover.is_likely_stale_or_list_page(
+        "https://tntenders.gov.in/nicgep/app?page=WebTenderStatusLists",
+        "Tender Status",
+    )
+    assert discover.is_likely_stale_or_list_page(
+        "https://tnpsc.gov.in/static_pdf/tender/2020_568_tender27052020.pdf",
+        "TNPSC 2020",
+    )
+    assert not discover.is_likely_stale_or_list_page(
+        "https://rcs.tn.gov.in/uploads/RFQ_NO_3-2026_APPROVED.pdf",
+        "RFQ 2026",
+    )
+
+
+def test_worker_ignores_visitor_counter_and_dedupes_dead_link(
+    isolated_data_dir: Path,
+) -> None:
+    storage.save_json(
+        "watchlist.json",
+        [
+            {"url": "https://tenders.tn.gov.in/t1", "title": "TN Tender 1"},
+            {"url": "https://dead.gov.in/t2", "title": "Dead Tender"},
+        ],
+    )
+    resp_a = MagicMock(text="<html><body><p>Last Date: 10 Jan 2027</p><p>Visitors: 101</p></body></html>")
+    resp_a.raise_for_status = MagicMock()
+    resp_b = MagicMock(text="<html><body><p>Last Date: 10 Jan 2027</p><p>Visitors: 102</p></body></html>")
+    resp_b.raise_for_status = MagicMock()
+
+    def run1(url: str, timeout: int = 15):
+        if "dead" in url:
+            raise requests.ConnectionError("404")
+        return resp_a
+
+    def run2(url: str, timeout: int = 15):
+        if "dead" in url:
+            raise requests.ConnectionError("404")
+        return resp_b
+
+    with patch.object(worker.requests, "get", side_effect=run1):
+        alerts1 = worker.run_watchlist_check()
+    assert len([a for a in alerts1 if a["type"] == "load_failed"]) == 1
+
+    with patch.object(worker.requests, "get", side_effect=run2):
+        alerts2 = worker.run_watchlist_check()
+    assert alerts2 == []

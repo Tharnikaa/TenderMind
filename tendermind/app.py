@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import html
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Any
 
 import streamlit as st
@@ -11,7 +11,7 @@ import streamlit as st
 from draft import generate_draft_and_checklist
 from extract import extract_requirements
 from match import match_requirements, score_report
-from storage import load_json, upsert_result
+from storage import load_json, now_ist_iso, upsert_result
 from ui import (
     inject_stitch_theme,
     render_page_header,
@@ -131,21 +131,23 @@ def _render_tenders(
             elif uploaded_pdf is None:
                 st.error("Please upload a PDF file.")
             else:
-                with st.spinner("Extracting requirements and matching against company profile..."):
-                    reqs = extract_requirements(uploaded_pdf.read())
-                    report = match_requirements(reqs, company)
-                    existing = next((r for r in results if r.get("url") == tender_url.strip()), {})
-                    entry = {
-                        "url": tender_url.strip(),
-                        "title": tender_title.strip() or tender_url.strip(),
-                        "report": report,
-                        "checklist": existing.get("checklist", []),
-                        "draft": existing.get("draft", ""),
-                        "approved_by": existing.get("approved_by"),
-                        "approved_at": existing.get("approved_at"),
-                    }
-                    results = upsert_result(entry)
-                st.success(f"Extracted and evaluated {len(report)} requirements. View details in Eligibility Report.")
+                try:
+                    with st.spinner("Extracting requirements and matching against company profile..."):
+                        reqs = extract_requirements(uploaded_pdf.read())
+                        report = match_requirements(reqs, company)
+                        entry = {
+                            "url": tender_url.strip(),
+                            "title": tender_title.strip() or tender_url.strip(),
+                            "report": report,
+                            "checklist": [],
+                            "draft": "",
+                            "approved_by": None,
+                            "approved_at": None,
+                        }
+                        results = upsert_result(entry)
+                    st.success(f"Extracted and evaluated {len(report)} requirements. View details in Eligibility Report.")
+                except Exception as exc:
+                    st.error(f"Could not process PDF: {exc}")
 
     st.markdown('<div class="tm-section-title">Discovered tenders</div>', unsafe_allow_html=True)
     analyzed_urls = {r.get("url") for r in results}
@@ -260,12 +262,17 @@ def _render_proposal_approval(
     selected_tender = results[prop_idx]
 
     if st.button("Generate Draft & Checklist", type="primary"):
-        with st.spinner("Generating grounded checklist and proposal..."):
-            generated = generate_draft_and_checklist(selected_tender, company)
-            selected_tender["checklist"] = generated["checklist"]
-            selected_tender["draft"] = generated["draft"]
-            upsert_result(selected_tender)
-        st.success("Draft and checklist saved.")
+        try:
+            with st.spinner("Generating grounded checklist and proposal..."):
+                generated = generate_draft_and_checklist(selected_tender, company)
+                selected_tender["checklist"] = generated["checklist"]
+                selected_tender["draft"] = generated["draft"]
+                selected_tender["approved_by"] = None
+                selected_tender["approved_at"] = None
+                upsert_result(selected_tender)
+            st.success("Draft and checklist saved. Previous approval cleared for review.")
+        except Exception as exc:
+            st.error(f"Could not generate draft: {exc}")
 
     col_check, col_draft = st.columns([1, 2])
     with col_check:
@@ -301,7 +308,7 @@ def _render_proposal_approval(
                 st.error("Generate a draft before approving.")
             else:
                 selected_tender["approved_by"] = approver.strip()
-                selected_tender["approved_at"] = datetime.now(timezone.utc).isoformat()
+                selected_tender["approved_at"] = now_ist_iso()
                 upsert_result(selected_tender)
                 st.success(
                     f"Recorded approval by {selected_tender['approved_by']} at {selected_tender['approved_at']}"

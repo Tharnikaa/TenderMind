@@ -137,6 +137,10 @@ def _normalize_requirement(raw: dict[str, Any], page_map: dict[int, str]) -> dic
 def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
     """Extract and verify tender requirements from a PDF."""
     pages = read_pdf_pages(pdf_source)
+    if not any(p.get("text", "").strip() for p in pages):
+        raise ValueError(
+            "No selectable text found in this PDF (it may be scanned or blank). OCR is not supported."
+        )
     page_map = {p["page"]: p["text"] for p in pages}
     chunks = chunk_pages(pages)
 

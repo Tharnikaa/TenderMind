@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import date
+import re
 from typing import Any
 
 from llm import ask_llm_json
 from storage import load_json
 
-VALID_STATUSES = ("Satisfied", "Not satisfied", "Missing", "Needs verification")
+VALID_STATUSES = ("Satisfied", "Not satisfied", "Missing", "Needs verification", "Check manually")
 
 SIMILAR_WORK_PROMPT = """You are checking whether a company satisfies a tender's similar-work requirement.
 Use ONLY the company facts provided below. Do NOT assume or invent capabilities.
@@ -42,12 +43,16 @@ def _evaluate_numeric(company_val: Any, req_val: Any) -> str:
     return "Satisfied" if c_num >= r_num else "Not satisfied"
 
 
+def _normalize_cert_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def _evaluate_certificate(
     req_val: Any,
     certificates: Any,
     today: date,
 ) -> str:
-    target = str(req_val or "").strip().lower()
+    target = _normalize_cert_name(str(req_val or ""))
     if not target:
         return "Needs verification"
     if not certificates or not isinstance(certificates, list):
@@ -57,10 +62,10 @@ def _evaluate_certificate(
     for cert in certificates:
         if not isinstance(cert, dict):
             continue
-        name = str(cert.get("name", "")).strip().lower()
+        name = _normalize_cert_name(str(cert.get("name", "")))
         if not name:
             continue
-        if target in name or name in target:
+        if target == name:
             expires_raw = cert.get("expires")
             if not expires_raw:
                 fallback_status = fallback_status or "Needs verification"
@@ -74,7 +79,7 @@ def _evaluate_certificate(
                 return "Satisfied"
             fallback_status = "Not satisfied"
 
-    return fallback_status or "Not satisfied"
+    return fallback_status or "Missing"
 
 
 def _evaluate_similar_work(clause: str, company: dict[str, Any]) -> str:
@@ -108,7 +113,9 @@ def evaluate_requirement(
     check_date = today or date.today()
     req_type = str(req.get("type", "other")).strip().lower()
 
-    if req_type == "turnover":
+    if req.get("verified") is False:
+        status = "Check manually" if req_type == "other" else "Needs verification"
+    elif req_type == "turnover":
         status = _evaluate_numeric(company.get("turnover"), req.get("value"))
     elif req_type == "experience":
         status = _evaluate_numeric(company.get("experience_years"), req.get("value"))
@@ -121,7 +128,7 @@ def evaluate_requirement(
     elif req_type == "similar_work":
         status = _evaluate_similar_work(str(req.get("text", "")), company)
     else:
-        status = "Needs verification"
+        status = "Check manually"
 
     evaluated = dict(req)
     evaluated["status"] = status
@@ -141,8 +148,14 @@ def match_requirements(
 
 def score_report(report: list[dict[str, Any]]) -> dict[str, Any]:
     """Calculate match percentage, listing eligibility, and mandatory warnings."""
-    total = len(report)
-    satisfied = sum(1 for item in report if item.get("status") == "Satisfied")
+    scorable = [
+        item
+        for item in report
+        if str(item.get("type", "")).strip().lower() != "other"
+        and item.get("status") != "Check manually"
+    ]
+    total = len(scorable)
+    satisfied = sum(1 for item in scorable if item.get("status") == "Satisfied")
     score = round((satisfied / total) * 100, 1) if total > 0 else 0.0
 
     mandatory_failed = any(
@@ -151,7 +164,7 @@ def score_report(report: list[dict[str, Any]]) -> dict[str, Any]:
     )
     mandatory_warning = any(
         bool(item.get("mandatory"))
-        and item.get("status") in ("Missing", "Needs verification")
+        and item.get("status") in ("Missing", "Needs verification", "Check manually")
         for item in report
     )
     listed = (total > 0) and (score >= 85.0) and (not mandatory_failed)

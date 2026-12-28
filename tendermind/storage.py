@@ -6,11 +6,19 @@ import copy
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+
+
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+def now_ist_iso() -> str:
+    """Return the current timestamp in IST (+05:30) as an ISO-8601 string."""
+    return datetime.now(IST).isoformat()
 
 
 def _load_env_files() -> None:
@@ -120,7 +128,7 @@ def append_alert(url: str, alert_type: str, message: str) -> dict[str, Any]:
         "url": url,
         "type": alert_type,
         "message": message,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_ist_iso(),
     }
     alerts.append(alert)
     save_json("alerts.json", alerts)

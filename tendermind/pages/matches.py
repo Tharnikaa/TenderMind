@@ -47,12 +47,12 @@ if not results:
     with st.container(border=True):
         st.info("No tenders analyzed yet. Upload a tender PDF on the **Tenders** view first.")
 else:
+    updated_watchlist: list[dict[str, str]] = []
     if not qualifying:
         with st.container(border=True):
             st.markdown('<div class="tm-section-title">No qualifying matches yet</div>', unsafe_allow_html=True)
             st.write("No tenders currently meet the ≥85% threshold with zero failed mandatory requirements.")
     else:
-        updated_watchlist: list[dict[str, str]] = []
         for idx, (tender, summary) in enumerate(qualifying):
             url = tender.get("url", "")
             title = tender.get("title", url)
@@ -77,15 +77,25 @@ else:
                     if ticked and url:
                         updated_watchlist.append({"url": url, "title": title})
 
-        # Keep any watched URLs not currently in results.json, plus ticked qualifying ones
-        qualifying_urls = {t.get("url") for t, _ in qualifying}
-        for item in watchlist:
-            if item.get("url") not in qualifying_urls:
-                updated_watchlist.append(item)
+    # Allow unticking watched URLs that are no longer qualifying
+    qualifying_urls = {t.get("url") for t, _ in qualifying}
+    stale_watched = [item for item in watchlist if item.get("url") not in qualifying_urls]
+    if stale_watched:
+        with st.expander(f"Watched Tenders No Longer Qualifying ({len(stale_watched)})", expanded=True):
+            for idx, item in enumerate(stale_watched):
+                url = item.get("url", "")
+                title = item.get("title", url)
+                keep = st.checkbox(
+                    f"Keep watching: {title} ({url})",
+                    value=True,
+                    key=f"stale_watch_{idx}_{url}",
+                )
+                if keep and url:
+                    updated_watchlist.append({"url": url, "title": title})
 
-        if updated_watchlist != watchlist:
-            save_json("watchlist.json", updated_watchlist)
-            st.toast("Watchlist saved.")
+    if updated_watchlist != watchlist:
+        save_json("watchlist.json", updated_watchlist)
+        st.toast("Watchlist saved.")
 
     if excluded:
         with st.expander(f"Excluded / Not Listed Tenders ({len(excluded)})"):

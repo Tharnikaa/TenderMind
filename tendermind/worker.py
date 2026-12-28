@@ -5,20 +5,19 @@ from __future__ import annotations
 import hashlib
 import html
 import re
-from datetime import datetime, timezone
 from typing import Any
 
 import requests
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from discover import discover_tenders
-from storage import append_alert, load_json, save_json
+from storage import append_alert, load_json, now_ist_iso, save_json
 
 REQUEST_TIMEOUT_SECONDS = 15
 
 
 def strip_html_visible_text(raw_html: str) -> str:
-    """Strip script/style blocks and HTML tags, returning normalized visible text."""
+    """Strip script/style blocks, HTML tags, and volatile counters/session tokens."""
     cleaned = re.sub(
         r"<(script|style)\b[^>]*>[\s\S]*?</\1>",
         " ",
@@ -27,6 +26,18 @@ def strip_html_visible_text(raw_html: str) -> str:
     )
     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
     cleaned = html.unescape(cleaned)
+    cleaned = re.sub(
+        r"\b(visitors?|hits?|views?|pageviews?)\s*:?\s*\d+\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(jsessionid|phpsessid|csrftoken|session_id)\s*=\s*[^\s&;]+",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -69,12 +80,19 @@ def run_watchlist_check(timeout: int = REQUEST_TIMEOUT_SECONDS) -> list[dict[str
             resp = requests.get(url, timeout=timeout)
             resp.raise_for_status()
         except Exception as exc:
-            alert = append_alert(
-                url,
-                "load_failed",
-                f"Could not load {title}: {exc}",
-            )
-            raised_alerts.append(alert)
+            prev_entry = dates.get(url, {})
+            if prev_entry.get("status") != "load_failed":
+                alert = append_alert(
+                    url,
+                    "load_failed",
+                    f"Could not load {title}: {exc}",
+                )
+                raised_alerts.append(alert)
+            dates[url] = {
+                **prev_entry,
+                "status": "load_failed",
+                "last_checked": now_ist_iso(),
+            }
             continue
 
         visible_text = strip_html_visible_text(resp.text)
@@ -92,7 +110,8 @@ def run_watchlist_check(timeout: int = REQUEST_TIMEOUT_SECONDS) -> list[dict[str
 
         dates[url] = {
             "hash": new_hash,
-            "last_checked": datetime.now(timezone.utc).isoformat(),
+            "status": "ok",
+            "last_checked": now_ist_iso(),
         }
 
     save_json("dates.json", dates)

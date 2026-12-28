@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -25,11 +26,33 @@ def is_allowed_gov_domain(url: str) -> bool:
     return hostname in ALLOWED_ROOT_DOMAINS or hostname.endswith(ALLOWED_DOMAIN_SUFFIXES)
 
 
+LIST_PAGE_MARKERS = (
+    "webtenderstatuslists",
+    "tenderstatus",
+    "tender-status",
+    "activetenders",
+    "closedtenders",
+    "frontpage",
+)
+OLD_YEAR_PATTERN = re.compile(r"(?<!\d)(201\d|202[0-5])(?!\d)")
+CURRENT_YEAR_PATTERN = re.compile(r"(?<!\d)(202[6-9]|203\d)(?!\d)")
+
+
+def is_likely_stale_or_list_page(url: str, title: str) -> bool:
+    """Return True if URL/title looks like a portal listing page or an old-year tender."""
+    combined = f"{url} {title}".lower()
+    if any(marker in combined for marker in LIST_PAGE_MARKERS):
+        return True
+    if OLD_YEAR_PATTERN.search(combined) and not CURRENT_YEAR_PATTERN.search(combined):
+        return True
+    return False
+
+
 def build_query(company: dict[str, Any]) -> str:
     """Build a tender search query from the company's business and state."""
     business = str(company.get("business", "")).strip()
     state = str(company.get("state", "")).strip()
-    parts = [p for p in (business, "tender", state, "India") if p]
+    parts = [p for p in (business, "tender", state, "India", "2026") if p]
     return " ".join(parts)
 
 
@@ -60,6 +83,8 @@ def discover_tenders(
         url = str(item.get("url", "")).strip()
         title = str(item.get("title", "")).strip() or url
         if not url or not is_allowed_gov_domain(url):
+            continue
+        if is_likely_stale_or_list_page(url, title):
             continue
         if url in seen:
             continue
