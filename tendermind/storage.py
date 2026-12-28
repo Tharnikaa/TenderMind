@@ -12,6 +12,26 @@ from typing import Any
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
+
+def _load_env_files() -> None:
+    """Populate os.environ from .env files in tendermind/ or repo root if unset."""
+    root = Path(__file__).resolve().parent
+    for env_path in (root / ".env", root.parent / ".env"):
+        if not env_path.is_file():
+            continue
+        for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and value:
+                os.environ.setdefault(key, value)
+
+
+_load_env_files()
+
 DEFAULT_FILES: dict[str, Any] = {
     "company.json": {},
     "seen.json": {},

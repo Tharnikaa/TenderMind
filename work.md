@@ -8,15 +8,15 @@
 ## Shared Setup & Ground Rules (Everyone — Sun Night)
 
 Before splitting off, all 3 members must agree on and complete:
-- [ ] Sync on the GitHub repo and `tendermind/` folder structure.
-- [ ] Install dependencies:
+- [x] Sync on the GitHub repo and `tendermind/` folder structure.
+- [x] Install dependencies:
   ```bash
   pip install -r requirements.txt
   # or: pip install pymupdf streamlit tavily-python "apscheduler<4" requests google-genai
   ```
-- [ ] Set `GEMINI_API_KEY` and `TAVILY_API_KEY` as environment variables (never commit keys to the repo).
-- [ ] Lock in the JSON schemas in `data/` (`company.json`, `seen.json`, `results.json`, `watchlist.json`, `dates.json`, `alerts.json`) as defined in `plan (3).md`.
-- [ ] Run both `streamlit run app.py` and `python worker.py` from inside the `tendermind/` directory.
+- [x] Set `GEMINI_API_KEY` and `TAVILY_API_KEY` as environment variables (never commit keys to the repo).
+- [x] Lock in the JSON schemas in `data/` (`company.json`, `seen.json`, `results.json`, `watchlist.json`, `dates.json`, `alerts.json`) as defined in `plan (3).md`.
+- [x] Run both `streamlit run app.py` and `python worker.py` from inside the `tendermind/` directory.
 
 ---
 

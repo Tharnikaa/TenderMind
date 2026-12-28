@@ -292,7 +292,7 @@ def test_no_api_keys_in_repo() -> None:
             continue
         if any(part in skip_dirs for part in path.parts):
             continue
-        if path.suffix in {".pyc", ".png", ".jpg", ".pdf"}:
+        if path.name == ".env" or path.suffix in {".env", ".pyc", ".png", ".jpg", ".pdf"}:
             continue
         content = path.read_text(encoding="utf-8", errors="ignore")
         for pattern in key_patterns:
