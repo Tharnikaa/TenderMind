@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -17,6 +18,7 @@ if str(TENDERMIND_DIR) not in sys.path:
     sys.path.insert(0, str(TENDERMIND_DIR))
 
 import discover
+import draft
 import extract
 import match
 import storage
@@ -195,3 +197,103 @@ def test_worker_page_change_and_offline_resilience(
         alerts_2 = worker.run_watchlist_check()
 
     assert any(a["type"] == "page_changed" for a in alerts_2)
+
+
+def test_storage_auto_init_and_upsert(isolated_data_dir: Path) -> None:
+    assert storage.load_json("seen.json") == {}
+    assert storage.load_json("results.json") == []
+    assert storage.load_json("watchlist.json") == []
+    assert storage.load_json("dates.json") == {}
+    assert storage.load_json("alerts.json") == []
+    assert (isolated_data_dir / "results.json").exists()
+
+    entry_v1 = {
+        "url": "https://tenders.tn.gov.in/t1",
+        "title": "TN Tender 1",
+        "report": [],
+        "checklist": [],
+        "draft": "",
+        "approved_by": None,
+        "approved_at": None,
+    }
+    storage.upsert_result(entry_v1)
+    entry_v2 = {**entry_v1, "draft": "Updated draft", "approved_by": "Tharnikaa"}
+    results = storage.upsert_result(entry_v2)
+    assert len(results) == 1
+    assert results[0]["draft"] == "Updated draft"
+    assert results[0]["approved_by"] == "Tharnikaa"
+
+
+def test_match_edge_cases_and_similar_work() -> None:
+    company = {
+        "business": "software development",
+        "turnover": None,
+        "experience_years": 4,
+        "certificates": [
+            {"name": "ISO 9001", "expires": "2024-01-01"},
+            {"name": "ISO 9001", "expires": "2027-06-30"},
+        ],
+        "past_projects": ["Built state e-governance portal"],
+    }
+    reqs = [
+        {"type": "turnover", "text": "Turnover 50L", "page": 1, "mandatory": True, "value": 5000000},
+        {"type": "experience", "text": "Unclear years", "page": 1, "mandatory": False, "value": "five"},
+        {"type": "certificate", "text": "ISO 9001", "page": 2, "mandatory": True, "value": "ISO 9001"},
+        {"type": "similar_work", "text": "Prior e-governance portal", "page": 3, "mandatory": True, "value": None},
+    ]
+
+    with patch.object(match, "ask_llm_json", return_value={"status": "Satisfied", "reason": "Matches past project"}):
+        report = match.match_requirements(reqs, company, today=date(2026, 12, 28))
+
+    assert [r["status"] for r in report] == [
+        "Missing",
+        "Needs verification",
+        "Satisfied",
+        "Satisfied",
+    ]
+
+    with patch.object(match, "ask_llm_json", side_effect=RuntimeError("API down")):
+        fallback_report = match.match_requirements([reqs[3]], company, today=date(2026, 12, 28))
+    assert fallback_report[0]["status"] == "Needs verification"
+
+
+def test_draft_generation_grounded() -> None:
+    tender = {
+        "title": "State Portal Tender",
+        "url": "https://tenders.tn.gov.in/t1",
+        "report": [
+            {"type": "turnover", "text": "Min 50L", "page": 1, "mandatory": True, "value": 5000000, "status": "Satisfied"}
+        ],
+    }
+    company = {"name": "Sample Tech Pvt Ltd", "turnover": 8000000}
+    mock_response = {
+        "checklist": ["Attach audited balance sheet for Rs. 80,00,000 turnover"],
+        "draft": "Dear Sir/Madam, Sample Tech Pvt Ltd submits this bid.",
+    }
+    with patch.object(draft, "ask_llm_json", return_value=mock_response) as mock_llm:
+        output = draft.generate_draft_and_checklist(tender, company=company)
+
+    assert output["checklist"] == ["Attach audited balance sheet for Rs. 80,00,000 turnover"]
+    assert "Sample Tech Pvt Ltd" in output["draft"]
+    prompt_sent = mock_llm.call_args[0][0]
+    assert "Sample Tech Pvt Ltd" in prompt_sent
+
+
+def test_no_api_keys_in_repo() -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    key_patterns = [
+        re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
+        re.compile(r"tvly-[0-9A-Za-z\-_]{20,}"),
+    ]
+    skip_dirs = {".git", ".pytest_cache", "__pycache__", ".venv", "venv"}
+
+    for path in repo_root.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        if path.suffix in {".pyc", ".png", ".jpg", ".pdf"}:
+            continue
+        content = path.read_text(encoding="utf-8", errors="ignore")
+        for pattern in key_patterns:
+            assert not pattern.search(content), f"Potential API key found in {path}"

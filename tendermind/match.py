@@ -32,6 +32,8 @@ def _evaluate_numeric(company_val: Any, req_val: Any) -> str:
         return "Missing"
     if req_val is None:
         return "Needs verification"
+    if isinstance(company_val, bool) or isinstance(req_val, bool):
+        return "Needs verification"
     try:
         c_num = float(company_val)
         r_num = float(req_val)
@@ -51,6 +53,7 @@ def _evaluate_certificate(
     if not certificates or not isinstance(certificates, list):
         return "Missing"
 
+    fallback_status: str | None = None
     for cert in certificates:
         if not isinstance(cert, dict):
             continue
@@ -60,14 +63,18 @@ def _evaluate_certificate(
         if target in name or name in target:
             expires_raw = cert.get("expires")
             if not expires_raw:
-                return "Needs verification"
+                fallback_status = fallback_status or "Needs verification"
+                continue
             try:
                 expires_date = date.fromisoformat(str(expires_raw).strip())
             except ValueError:
-                return "Needs verification"
-            return "Satisfied" if expires_date >= today else "Not satisfied"
+                fallback_status = fallback_status or "Needs verification"
+                continue
+            if expires_date >= today:
+                return "Satisfied"
+            fallback_status = "Not satisfied"
 
-    return "Not satisfied"
+    return fallback_status or "Not satisfied"
 
 
 def _evaluate_similar_work(clause: str, company: dict[str, Any]) -> str:

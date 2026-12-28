@@ -51,21 +51,21 @@ Before splitting off, all 3 members must agree on and complete:
 **Owned files:** `tendermind/storage.py`, `tendermind/data/company.json`, `tendermind/match.py`, `tendermind/draft.py`, `tests/test_tendermind.py`.
 
 ### Engineering Tasks
-- [ ] **`data/company.json` & `storage.py`:**
+- [x] **`data/company.json` & `storage.py`:**
   - Create sample `company.json`.
   - Implement atomic JSON reads/writes (write to temp file + `os.replace`) and auto-initialize missing `data/*.json` files with empty defaults.
-- [ ] **`match.py`:**
+- [x] **`match.py`:**
   - Deterministic numeric comparison for `turnover` and `experience` (unparseable/null → `Needs verification`).
   - Deterministic check for `certificate` presence and expiry (`expires >= today`; expired → `Not satisfied`).
   - Use `ask_llm` only for `similar_work` (if unsure → `Needs verification`); mark `other` as `Needs verification`.
   - Calculate `Match % = satisfied ÷ total × 100`.
   - Enforce listing rule: ≥ 85% **and** zero mandatory items marked `Not satisfied`. Surface warnings when mandatory items are `Missing` or `Needs verification`.
-- [ ] **`draft.py`:**
+- [x] **`draft.py`:**
   - Generate submission checklist and proposal draft using **only** `company.json` data (no hallucinated credentials).
   - Save reports, checklists, drafts, and human approval fields (`approved_by`, `approved_at`) to `results.json`.
 
 ### Testing & Presentation Share
-- [ ] Implement/run automated tests in `tests/test_tendermind.py` for:
+- [x] Implement/run automated tests in `tests/test_tendermind.py` for:
   - 6 of 6 satisfied → listed at 100%
   - 5 of 6 satisfied (83%) → not listed
   - 9 of 10 satisfied with 1 failed mandatory item → not listed
