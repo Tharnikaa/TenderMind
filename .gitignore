@@ -12,3 +12,8 @@ tendermind/data/results.json
 tendermind/data/watchlist.json
 tendermind/data/dates.json
 tendermind/data/alerts.json
+tendermind/data/applications.json
+tendermind/data/documents.json
+tendermind/data/form_sessions.json
+tendermind/data/tenders.json
+tendermind/data/documents/

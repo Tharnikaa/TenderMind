@@ -349,12 +349,86 @@ def test_discover_filters_stale_and_list_pages() -> None:
         "Tender Status",
     )
     assert discover.is_likely_stale_or_list_page(
+        "https://tntenders.gov.in/nicgep/app?component=%24DirectLink_1&page=DSCInfo",
+        "DSC Info",
+    )
+    assert discover.is_likely_stale_or_list_page(
+        "https://www.tnpsc.gov.in/tamil/tender.aspx",
+        "TNPSC Listing",
+    )
+    assert discover.is_likely_stale_or_list_page(
         "https://tnpsc.gov.in/static_pdf/tender/2020_568_tender27052020.pdf",
         "TNPSC 2020",
+    )
+    assert discover.is_likely_stale_or_list_page(
+        "https://fulfilment.gem.gov.in/contract/2026/Feb/GEM_2026_B_7181944/RFP.pdf",
+        "GeM RFP",
+        today=date(2026, 12, 28),
+    )
+    assert discover.is_likely_stale_or_list_page(
+        "https://tn.gov.in/tender/doc.pdf",
+        "State Tender",
+        published_date="2026-03-10",
+        today=date(2026, 12, 28),
+    )
+    assert discover.is_likely_stale_or_list_page(
+        "https://tn.gov.in/tender/doc.pdf",
+        "State Tender",
+        content="Published on 14 May 2024. Closed.",
+        today=date(2026, 12, 28),
     )
     assert not discover.is_likely_stale_or_list_page(
         "https://rcs.tn.gov.in/uploads/RFQ_NO_3-2026_APPROVED.pdf",
         "RFQ 2026",
+        published_date="2026-12-20",
+        today=date(2026, 12, 28),
+    )
+
+
+def test_discover_passes_time_range_to_tavily(
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    mock_client = MagicMock()
+    mock_client.search.return_value = {"results": []}
+    with patch.object(discover, "TavilyClient", return_value=mock_client):
+        discover.discover_tenders(
+            company={"business": "software", "state": "Tamil Nadu"},
+            time_range="month",
+        )
+    _, kwargs = mock_client.search.call_args
+    assert kwargs.get("time_range") == "month"
+    assert str(date.today().year) in kwargs.get("query", "")
+
+
+def test_discover_exact_date_and_deadline_matching() -> None:
+    today = date(2026, 12, 28)
+    assert discover.extract_dates("Last Date: 10-12-2026") == [date(2026, 12, 10)]
+    assert discover.extract_dates("Closing Date: 15 Dec 2026") == [date(2026, 12, 15)]
+    assert discover.extract_dates("tender27052020.pdf") == [date(2020, 5, 27)]
+    assert discover.extract_dates("End Date: 2027-01-10") == [date(2027, 1, 10)]
+
+    # Same month & year, but exact deadline already passed -> stale!
+    assert discover.is_likely_stale_or_list_page(
+        "https://tn.gov.in/tender/active_rfp.pdf",
+        "State Software RFP",
+        content="Bid submission end date: 10-12-2026",
+        today=today,
+    )
+    # Same month & year, exact deadline still in the future -> active!
+    assert not discover.is_likely_stale_or_list_page(
+        "https://tn.gov.in/tender/active_rfp.pdf",
+        "State Software RFP",
+        content="Bid submission end date: 31-12-2026",
+        today=today,
+    )
+    # Exact date older than max_age_days in snippet -> stale!
+    assert discover.is_likely_stale_or_list_page(
+        "https://tn.gov.in/tender/rfp.pdf",
+        "Software RFP",
+        content="Published on 15 Aug 2026",
+        today=today,
     )
 
 
