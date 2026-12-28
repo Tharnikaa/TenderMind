@@ -12,6 +12,29 @@ STATUS_STYLES: dict[str, tuple[str, str, str]] = {
     "Not satisfied": ("#FEF2F2", "#B91C1C", "#7F1D1D"),
     "Missing": ("#F4F4F5", "#52525B", "#27272A"),
     "Needs verification": ("#FFFBEB", "#B45309", "#78350F"),
+    # Application & public portal tracking statuses
+    "Draft Approved": ("#EFF6FF", "#1D4ED8", "#1E3A8A"),
+    "Ready to Submit": ("#EEF2FF", "#4338CA", "#312E81"),
+    "Submitted": ("#F0FDFA", "#0F766E", "#134E4A"),
+    "Under Technical Evaluation": ("#FFFBEB", "#B45309", "#78350F"),
+    "Technical Evaluation": ("#FFFBEB", "#B45309", "#78350F"),
+    "Technically Qualified": ("#ECFDF5", "#15803D", "#14532D"),
+    "Financial Bid Opened": ("#EFF6FF", "#1D4ED8", "#1E3A8A"),
+    "Financial Evaluation": ("#EFF6FF", "#1D4ED8", "#1E3A8A"),
+    "Awarded": ("#ECFDF5", "#15803D", "#14532D"),
+    "Rejected": ("#FEF2F2", "#B91C1C", "#7F1D1D"),
+    "Withdrawn": ("#F4F4F5", "#52525B", "#27272A"),
+    "Cancelled": ("#FEF2F2", "#B91C1C", "#7F1D1D"),
+    "Active": ("#ECFDF5", "#15803D", "#14532D"),
+    "Corrigendum Issued": ("#FFFBEB", "#B45309", "#78350F"),
+    "Check Manually": ("#FFFBEB", "#B45309", "#78350F"),
+    "Unknown": ("#F4F4F5", "#52525B", "#27272A"),
+    "Mapped": ("#ECFDF5", "#15803D", "#14532D"),
+    "Approved": ("#ECFDF5", "#15803D", "#14532D"),
+    "AI Draft": ("#EEF2FF", "#4338CA", "#312E81"),
+    "Information Required": ("#FFFBEB", "#B45309", "#78350F"),
+    "Rejected": ("#FEF2F2", "#B91C1C", "#7F1D1D"),
+    "Expired": ("#FEF2F2", "#B91C1C", "#7F1D1D"),
 }
 
 
@@ -60,28 +83,148 @@ def inject_stitch_theme() -> None:
             border-right: 1px solid var(--tm-sidebar-active);
         }
 
+        section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {
+            padding: 0.75rem 1rem 0.25rem 1rem;
+            height: auto;
+            min-height: 0;
+        }
+
+        section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+            padding: 0.25rem 1rem 1.75rem 1rem;
+        }
+
+        section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+            gap: 0.32rem;
+        }
+
         section[data-testid="stSidebar"] * {
             color: #F7F5F0;
         }
 
-        section[data-testid="stSidebar"] .stRadio label {
-            padding: 0.45rem 0.65rem;
-            border-radius: 6px;
-            transition: background-color 120ms ease-out;
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {
+            display: none;
         }
 
-        section[data-testid="stSidebar"] .stRadio label:hover {
-            background-color: rgba(35, 48, 77, 0.7);
+        /* Unified vertical sidebar navigation buttons — strictly left-aligned */
+        section[data-testid="stSidebar"] .stButton {
+            width: 100%;
+            margin: 0;
         }
 
-        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a {
-            border-radius: 6px;
-            color: var(--tm-sidebar-muted);
+        section[data-testid="stSidebar"] .stButton > button,
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"] {
+            width: 100% !important;
+            display: flex !important;
+            flex-direction: row !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            gap: 0.7rem !important;
+            padding: 0.58rem 0.85rem !important;
+            min-height: 2.5rem !important;
+            border-radius: 6px !important;
+            border: 1px solid transparent !important;
+            background-color: transparent !important;
+            color: #E2E8F0 !important;
+            font-family: 'Inter', sans-serif !important;
+            font-size: 0.9rem !important;
+            font-weight: 500 !important;
+            text-align: left !important;
+            box-shadow: none !important;
+            transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
         }
 
-        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a:hover {
-            background-color: rgba(35, 48, 77, 0.7);
-            color: #F7F5F0;
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"] > div,
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"] [data-testid="stMarkdownContainer"] {
+            display: flex !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            text-align: left !important;
+            width: auto !important;
+            flex: 0 1 auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"] span[data-testid="stIconMaterial"] {
+            width: 1.3rem !important;
+            min-width: 1.3rem !important;
+            display: inline-flex !important;
+            justify-content: center !important;
+            align-items: center !important;
+            font-size: 1.15rem !important;
+            color: #9EABCE !important;
+            margin: 0 !important;
+            flex-shrink: 0 !important;
+        }
+
+        section[data-testid="stSidebar"] .stButton > button:hover,
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"]:hover {
+            background-color: rgba(35, 48, 77, 0.78) !important;
+            color: #FFFFFF !important;
+            border-color: rgba(158, 171, 206, 0.16) !important;
+        }
+
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"]:hover span[data-testid="stIconMaterial"] {
+            color: #F7F5F0 !important;
+        }
+
+        section[data-testid="stSidebar"] .stButton > button[kind="primary"],
+        section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
+            background-color: var(--tm-sidebar-active) !important;
+            color: #FFFFFF !important;
+            border-color: rgba(217, 119, 6, 0.4) !important;
+            border-left: 3px solid var(--tm-saffron) !important;
+            font-weight: 600 !important;
+        }
+
+        section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] span[data-testid="stIconMaterial"] {
+            color: var(--tm-saffron) !important;
+        }
+
+        section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover,
+        section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"]:hover {
+            background-color: #2A395B !important;
+            border-color: rgba(217, 119, 6, 0.6) !important;
+            border-left: 3px solid var(--tm-saffron) !important;
+        }
+
+        section[data-testid="stSidebar"] .stButton > button p,
+        section[data-testid="stSidebar"] button[data-testid^="stBaseButton"] p {
+            margin: 0 !important;
+            font-size: 0.9rem !important;
+            line-height: 1.3 !important;
+            white-space: nowrap !important;
+            text-align: left !important;
+        }
+
+        /* Separate Company Profile section — positioned above bottom with bold contact-round icon */
+        section[data-testid="stSidebar"] .st-key-tm_sidebar_profile {
+            margin-bottom: 1.5rem;
+        }
+
+        section[data-testid="stSidebar"] .st-key-tm_sidebar_profile button[data-testid^="stBaseButton"] {
+            background-color: #1B2A4A !important;
+            border: 1px solid rgba(158, 171, 206, 0.22) !important;
+            padding: 0.68rem 0.85rem !important;
+            color: #F7F5F0 !important;
+            font-weight: 600 !important;
+        }
+
+        section[data-testid="stSidebar"] .st-key-tm_sidebar_profile button[data-testid^="stBaseButton"]:hover {
+            background-color: var(--tm-sidebar-active) !important;
+            border-color: rgba(217, 119, 6, 0.5) !important;
+        }
+
+        section[data-testid="stSidebar"] .st-key-tm_sidebar_profile button[data-testid="stBaseButton-primary"] {
+            background-color: var(--tm-sidebar-active) !important;
+            border-color: rgba(217, 119, 6, 0.65) !important;
+            border-left: 3px solid var(--tm-saffron) !important;
+        }
+
+        section[data-testid="stSidebar"] .st-key-tm_sidebar_profile button[data-testid^="stBaseButton"] span[data-testid="stIconMaterial"] {
+            font-size: 1.35rem !important;
+            font-weight: 600 !important;
+            color: var(--tm-saffron) !important;
         }
 
         /* Cards & containers */
@@ -174,6 +317,58 @@ def inject_stitch_theme() -> None:
             border-radius: 6px;
             padding: 1.1rem 1.25rem;
             margin-bottom: 0.75rem;
+            box-sizing: border-box;
+            width: 100%;
+            max-width: 100%;
+        }
+
+        .tm-tender-card {
+            display: flex;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1.25rem;
+            overflow: hidden;
+        }
+
+        .tm-tender-info {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .tm-tender-title {
+            font-weight: 600;
+            color: var(--tm-ink);
+            line-height: 1.35;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .tm-tender-url {
+            color: var(--tm-ink-muted);
+            margin-top: 0.25rem;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .tm-tender-status {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+        }
+
+        @media (max-width: 640px) {
+            .tm-tender-card {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 0.75rem;
+            }
+
+            .tm-tender-status {
+                justify-content: flex-start;
+            }
         }
 
         .tm-mono {
@@ -207,50 +402,71 @@ def inject_stitch_theme() -> None:
     )
 
 
-def render_sidebar_brand(company: dict[str, Any], qualifying_count: int) -> None:
-    """Render the Stitch Procurement Desk brand header and company footer in the sidebar."""
+SIDEBAR_NAV_ITEMS: list[tuple[str, str]] = [
+    ("Dashboard", ":material/dashboard:"),
+    ("Tenders", ":material/description:"),
+    ("Eligibility Report", ":material/fact_check:"),
+    ("Matches", ":material/verified:"),
+    ("Proposal & Approval", ":material/edit_document:"),
+    ("Applications", ":material/track_changes:"),
+]
+
+
+def render_sidebar_brand(company: dict[str, Any], qualifying_count: int = 0) -> None:
+    """Render the Stitch Procurement Desk brand header in the sidebar."""
     st.sidebar.markdown(
         """
-        <div style="padding: 0.25rem 0 1rem 0; border-bottom: 1px solid #23304D; margin-bottom: 1rem;">
-            <div style="font-family: 'Source Serif 4', Georgia, serif; font-size: 1.4rem; font-weight: 600; color: #F7F5F0; line-height: 1.2;">
+        <div style="padding: 0.1rem 0.85rem 1.05rem 0.85rem; border-bottom: 1px solid #23304D; margin-bottom: 0.95rem;">
+            <div style="font-family: 'Source Serif 4', Georgia, serif; font-size: 1.75rem; font-weight: 700; color: #FFFFFF; line-height: 1.15; letter-spacing: -0.015em; text-align: left;">
                 TenderMind
             </div>
-            <div style="font-family: 'Source Code Pro', monospace; font-size: 0.72rem; color: #9EABCE; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 0.2rem;">
-                Procurement Desk
+            <div style="font-family: 'Source Code Pro', monospace; font-size: 0.72rem; font-weight: 500; color: #9EABCE; text-transform: uppercase; letter-spacing: 0.14em; margin-top: 0.3rem; text-align: left;">
+                PROCUREMENT DESK
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    if qualifying_count > 0:
-        st.sidebar.markdown(
-            f"""
-            <div style="background: #23304D; border-radius: 6px; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center;">
-                <span style="font-size: 0.82rem; color: #F7F5F0;">Qualifying Matches</span>
-                <span style="background: #D97706; color: #14213D; font-family: 'Source Code Pro', monospace; font-size: 0.75rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 4px;">{qualifying_count}</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
 
 
 def render_sidebar_footer(company: dict[str, Any]) -> None:
-    """Render company identity at the bottom of the sidebar."""
-    name = html.escape(str(company.get("name", "Not configured")))
-    state = html.escape(str(company.get("state", "State not set")))
-    turnover = company.get("turnover", 0) or 0
+    """Legacy no-op retained for compatibility; sidebar footer removed per UI spec."""
+    return None
+
+
+def render_sidebar(company: dict[str, Any], active_view: str) -> str | None:
+    """Render the unified TenderMind sidebar and return the clicked view name, if any."""
+    render_sidebar_brand(company)
+
+    clicked_view: str | None = None
+    for label, icon in SIDEBAR_NAV_ITEMS:
+        is_active = active_view == label
+        if st.sidebar.button(
+            label,
+            icon=icon,
+            key=f"tm_nav_{label}",
+            use_container_width=True,
+            type="primary" if is_active else "secondary",
+        ):
+            clicked_view = label
+
     st.sidebar.markdown(
-        f"""
-        <div style="border-top: 1px solid #23304D; padding-top: 0.9rem; margin-top: 1.5rem;">
-            <div style="font-size: 0.82rem; font-weight: 600; color: #F7F5F0;">{name}</div>
-            <div style="font-family: 'Source Code Pro', monospace; font-size: 0.72rem; color: #9EABCE; margin-top: 0.2rem;">
-                {state} · ₹{turnover:,}
-            </div>
-        </div>
-        """,
+        '<div style="border-top: 1px solid #23304D; margin: 1.25rem 0 0.85rem 0;"></div>',
         unsafe_allow_html=True,
     )
+
+    with st.sidebar.container(key="tm_sidebar_profile"):
+        is_profile = active_view == "Company Profile"
+        if st.button(
+            "Company Profile",
+            icon=":material/account_circle:",
+            key="tm_nav_Company Profile",
+            use_container_width=True,
+            type="primary" if is_profile else "secondary",
+        ):
+            clicked_view = "Company Profile"
+
+    return clicked_view
 
 
 def render_page_header(title: str, subtitle: str, right_badge: str = "") -> None:

@@ -47,6 +47,9 @@ DEFAULT_FILES: dict[str, Any] = {
     "watchlist.json": [],
     "dates.json": {},
     "alerts.json": [],
+    "applications.json": [],
+    "documents.json": [],
+    "form_sessions.json": [],
 }
 
 
@@ -133,3 +136,118 @@ def append_alert(url: str, alert_type: str, message: str) -> dict[str, Any]:
     alerts.append(alert)
     save_json("alerts.json", alerts)
     return alert
+
+
+def load_applications() -> list[dict[str, Any]]:
+    """Load tracked application records from applications.json."""
+    return load_json("applications.json", [])
+
+
+def get_application_by_url(tender_url: str) -> dict[str, Any] | None:
+    """Return the tracked application matching tender_url, if any."""
+    target = str(tender_url or "").strip()
+    if not target:
+        return None
+    for app in load_applications():
+        if str(app.get("tender_url", "")).strip() == target:
+            return app
+    return None
+
+
+def get_application_by_id(application_id: str) -> dict[str, Any] | None:
+    """Return the tracked application matching id, if any."""
+    target = str(application_id or "").strip()
+    if not target:
+        return None
+    for app in load_applications():
+        if str(app.get("id", "")).strip() == target:
+            return app
+    return None
+
+
+def upsert_application(application_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Insert or update an application record in applications.json keyed by id or tender_url."""
+    applications: list[dict[str, Any]] = load_applications()
+    entry_id = str(application_entry.get("id", "")).strip()
+    entry_url = str(application_entry.get("tender_url", "")).strip()
+
+    for idx, existing in enumerate(applications):
+        existing_id = str(existing.get("id", "")).strip()
+        existing_url = str(existing.get("tender_url", "")).strip()
+        if (entry_id and existing_id == entry_id) or (
+            entry_url and existing_url == entry_url
+        ):
+            applications[idx] = application_entry
+            save_json("applications.json", applications)
+            return applications
+
+    applications.append(application_entry)
+    save_json("applications.json", applications)
+    return applications
+
+
+def get_documents_dir() -> Path:
+    """Return the local directory storing uploaded supporting company documents."""
+    docs_dir = DATA_DIR / "documents"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    return docs_dir
+
+
+def load_documents() -> list[dict[str, Any]]:
+    """Load supporting document metadata from documents.json."""
+    return load_json("documents.json", [])
+
+
+def upsert_document(doc_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Insert or update a document metadata record keyed by id."""
+    documents: list[dict[str, Any]] = load_documents()
+    entry_id = str(doc_entry.get("id", "")).strip()
+    for idx, existing in enumerate(documents):
+        if entry_id and str(existing.get("id", "")).strip() == entry_id:
+            documents[idx] = doc_entry
+            save_json("documents.json", documents)
+            return documents
+    documents.append(doc_entry)
+    save_json("documents.json", documents)
+    return documents
+
+
+def load_form_sessions() -> list[dict[str, Any]]:
+    """Load saved application form-filling sessions from form_sessions.json."""
+    return load_json("form_sessions.json", [])
+
+
+def get_form_session_by_id(session_id: str) -> dict[str, Any] | None:
+    """Return the form session matching id, if any."""
+    target = str(session_id or "").strip()
+    if not target:
+        return None
+    for session in load_form_sessions():
+        if str(session.get("id", "")).strip() == target:
+            return session
+    return None
+
+
+def get_form_session_by_url(tender_url: str) -> dict[str, Any] | None:
+    """Return the latest form session matching tender_url, if any."""
+    target = str(tender_url or "").strip()
+    if not target:
+        return None
+    matches = [
+        s for s in load_form_sessions() if str(s.get("tender_url", "")).strip() == target
+    ]
+    return matches[-1] if matches else None
+
+
+def upsert_form_session(session_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Insert or update a form-filling session keyed by id."""
+    sessions: list[dict[str, Any]] = load_form_sessions()
+    entry_id = str(session_entry.get("id", "")).strip()
+    for idx, existing in enumerate(sessions):
+        if entry_id and str(existing.get("id", "")).strip() == entry_id:
+            sessions[idx] = session_entry
+            save_json("form_sessions.json", sessions)
+            return sessions
+    sessions.append(session_entry)
+    save_json("form_sessions.json", sessions)
+    return sessions

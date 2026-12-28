@@ -11,8 +11,7 @@ from storage import load_json, save_json
 from ui import (
     inject_stitch_theme,
     render_page_header,
-    render_sidebar_brand,
-    render_sidebar_footer,
+    render_sidebar,
     segmented_bar_html,
 )
 
@@ -34,8 +33,10 @@ for tender in results:
     else:
         excluded.append((tender, summary))
 
-render_sidebar_brand(company, len(qualifying))
-render_sidebar_footer(company)
+clicked = render_sidebar(company, active_view="Matches")
+if clicked is not None and clicked != "Matches":
+    st.session_state["tm_active_view"] = clicked
+    st.switch_page("app.py")
 
 render_page_header(
     "Matches",
