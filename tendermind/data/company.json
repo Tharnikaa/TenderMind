@@ -1,0 +1,17 @@
+{
+  "name": "Sample Tech Pvt Ltd",
+  "business": "software development",
+  "state": "Tamil Nadu",
+  "turnover": 8000000,
+  "experience_years": 4,
+  "certificates": [
+    {
+      "name": "ISO 9001",
+      "expires": "2027-06-30"
+    }
+  ],
+  "past_projects": [
+    "Developed e-governance web portal for state department (2023)",
+    "Built cloud-based document management system for municipal corporation (2024)"
+  ]
+}

@@ -1,0 +1,7 @@
+pymupdf
+streamlit
+tavily-python
+apscheduler<4
+requests
+google-genai
+pytest

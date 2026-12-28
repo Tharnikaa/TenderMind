@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+*.env
+.DS_Store
+tendermind/data/*.pdf
+tendermind/data/seen.json
+tendermind/data/results.json
+tendermind/data/watchlist.json
+tendermind/data/dates.json
+tendermind/data/alerts.json
