@@ -1,7 +1,7 @@
-# TenderMind — 3-Person Workload Split (`work.md`)
+# TenderMind — Workload Split (`work.md`)
 
 **Deadline:** Tuesday 29 December 2026, submit by 9:00 PM (Feature freeze: Tue 2:00 PM).
-**Team Size:** 3 People (Presentation, testing, and documentation are split across all 3).
+**Note:** Core engineering modules (`llm.py`, `extract.py`, `discover.py`, `storage.py`, `match.py`, `draft.py`, `app.py`, `ui.py`, `pages/matches.py`, `worker.py`) and 17 unit tests (`tests/test_tendermind.py`) are implemented. Remaining work below is split between **2 people**.
 
 ---
 
@@ -25,13 +25,13 @@ Before splitting off, all 3 members must agree on and complete:
 **Owned files:** `tendermind/llm.py`, `tendermind/extract.py`, `tendermind/discover.py`, sample tender PDFs, `README.md` (setup & simulated scope).
 
 ### Engineering Tasks
-- [ ] **`llm.py`:** Implement `ask_llm(prompt)` using `gemini-2.5-flash` with JSON mode (`response_mime_type='application/json'`) plus retry/fallback parsing.
-- [ ] **`extract.py`:**
+- [x] **`llm.py`:** Implement `ask_llm(prompt)` using `gemini-3.5-flash-lite` with JSON mode (`response_mime_type='application/json'`) plus retry/fallback parsing.
+- [x] **`extract.py`:**
   - Read tender PDFs via PyMuPDF (`fitz`) with `[Page N]` markers and chunked pages.
   - Extract requirements as JSON with fixed `type` values: `turnover`, `experience`, `certificate`, `similar_work`, `other`.
   - Normalize monetary values to integer INR.
   - Verify each quoted clause exists on its claimed page after normalizing whitespace, case, and hyphens.
-- [ ] **`discover.py`:**
+- [x] **`discover.py`:**
   - Build search queries from `data/company.json`.
   - Query Tavily with `include_domains=['gov.in', 'nic.in']` and post-filter `.gov.in` / `.nic.in` hostnames.
   - Wrap search calls in `try`/`except` so offline runs fail gracefully.
@@ -82,15 +82,15 @@ Before splitting off, all 3 members must agree on and complete:
 **Owned files:** `tendermind/app.py`, `tendermind/ui.py`, `tendermind/pages/matches.py`, `tendermind/worker.py`, final slide deck & demo video.
 
 ### Engineering Tasks
-- [ ] **`app.py` (and `ui.py`):**
+- [x] **`app.py` (and `ui.py`):**
   - Upload tender PDF + enter tender URL.
   - Display extracted requirements, match report, mandatory warnings, and worker alerts (`alerts.json`).
   - Display generated checklist & proposal draft, and record human approval (`approved_by`, `approved_at`) into `results.json`.
-- [ ] **`pages/matches.py`:**
+- [x] **`pages/matches.py`:**
   - Display qualifying tenders (≥ 85% and no failed mandatory items).
   - Let the user tick "I want to apply" and persist selections to `watchlist.json` (must stay ticked after page reload).
   - Show unanalysed links from `seen.json` as `"Not yet analysed"`.
-- [ ] **`worker.py`:**
+- [x] **`worker.py`:**
   - Run immediately at startup, then every 6 hours (`apscheduler<4`).
   - Run `discover.py` and save new links to `seen.json`.
   - Check `watchlist.json` URLs by stripping HTML tags, hashing visible text into `dates.json`, and writing change or load-failure alerts to `alerts.json`.
@@ -117,4 +117,24 @@ Before splitting off, all 3 members must agree on and complete:
 | **Tue Morning** | `discover.py`, `worker.py`, `alerts.json`, and human approval integrated | All 3 |
 | **Tue 2:00 PM** | **Feature Freeze** — no new features; bug fixes & tests only | All 3 |
 | **Tue Evening** | Run full 7-item test checklist, finalize `README.md`, slides, and demo video | All 3 |
-| **Tue 9:00 PM** | **Submit** | All 3 |
+| **Tue 9:00 PM** | **Submit** | All |
+
+---
+
+## Remaining Work — 2-Person Split
+
+### Member 1 (Tharnikaa): Sample PDFs, Live Extraction/Matching Verification & Proposal Demo
+- [ ] Download **3 real tender PDFs** with selectable text into `tendermind/data/` and verify `extract.py` + `match.py` output on all 3 by hand.
+- [ ] Run the full live UI flow: upload PDF → extract → match → generate grounded checklist & proposal draft → record human approval (`approved_by`, `approved_at`).
+- [ ] Update `README.md` to clearly document what is simulated vs real (per `plan (3).md`).
+- [ ] Write the **Problem, Solution & Matching Logic** slides.
+- [ ] Record/present the **PDF Extraction, Matching & Proposal Drafting** segment of the demo.
+
+### Member 2 (Teammate): End-to-End Worker/UI Tests, Final Slide Deck & Demo Packaging
+- [ ] Verify `discover.py` returns clean `.gov.in`/`.nic.in` links and adds no duplicate links when run twice.
+- [ ] Run end-to-end live UI & worker tests:
+  - Ticked tender in `Matches` stays ticked after browser reload.
+  - Local `python -m http.server` page-change test triggers an alert in `alerts.json` and displays in the UI.
+  - No-internet test: worker records failure alert and keeps running.
+- [ ] Write the **Architecture, Flow & Future Work** slides and assemble the final slide deck.
+- [ ] Record/present the **Search, Watchlist & Alerts** demo segment and stitch the final **Demo Video & Script**.
