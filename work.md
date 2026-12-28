@@ -70,7 +70,7 @@ Before splitting off, all 3 members must agree on and complete:
   - 5 of 6 satisfied (83%) → not listed
   - 9 of 10 satisfied with 1 failed mandatory item → not listed
   - No API keys committed in the repo
-- [ ] Write the **Problem, Solution & Matching Logic** slides.
+- [x] Write the **Problem, Solution & Matching Logic** slides (see `slides_tharnikaa.md`).
 - [ ] Record/present the **Matching & Proposal Drafting** segment of the demo.
 
 **Done when:** A tender with a failed mandatory requirement never appears on the matching page, and all scoring/drafting tests pass.
@@ -124,10 +124,10 @@ Before splitting off, all 3 members must agree on and complete:
 ## Remaining Work — 2-Person Split
 
 ### Member 1 (Tharnikaa): Sample PDFs, Live Extraction/Matching Verification & Proposal Demo
-- [ ] Download **3 real tender PDFs** with selectable text into `tendermind/data/` and verify `extract.py` + `match.py` output on all 3 by hand.
-- [ ] Run the full live UI flow: upload PDF → extract → match → generate grounded checklist & proposal draft → record human approval (`approved_by`, `approved_at`).
-- [ ] Update `README.md` to clearly document what is simulated vs real (per `plan (3).md`).
-- [ ] Write the **Problem, Solution & Matching Logic** slides.
+- [x] Download **3 real tender PDFs** with selectable text into `tendermind/data/` and verify `extract.py` + `match.py` output on all 3 by hand.
+- [x] Run the full live UI flow: upload PDF → extract → match → generate grounded checklist & proposal draft → record human approval (`approved_by`, `approved_at`).
+- [x] Update `README.md` to clearly document what is simulated vs real (per `plan (3).md`).
+- [x] Write the **Problem, Solution & Matching Logic** slides (see `slides_tharnikaa.md`).
 - [ ] Record/present the **PDF Extraction, Matching & Proposal Drafting** segment of the demo.
 
 ### Member 2 (Teammate): End-to-End Worker/UI Tests, Final Slide Deck & Demo Packaging
