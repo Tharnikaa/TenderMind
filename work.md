@@ -46,7 +46,7 @@ Before splitting off, all 3 members must agree on and complete:
 
 ---
 
-## Person 2: Storage, Matching Engine, Proposal Drafting & Unit Tests
+## Person 2 (Tharnikaa): Storage, Matching Engine, Proposal Drafting & Unit Tests
 
 **Owned files:** `tendermind/storage.py`, `tendermind/data/company.json`, `tendermind/match.py`, `tendermind/draft.py`, `tests/test_tendermind.py`.
 
