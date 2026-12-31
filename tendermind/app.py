@@ -38,6 +38,7 @@ from storage import (
     load_documents,
     load_json,
     now_ist_iso,
+    save_json,
     upsert_document,
     upsert_result,
 )
@@ -916,6 +917,116 @@ def _render_company_profile(company: dict[str, Any]) -> None:
                     st.write(f"- {proj}")
             else:
                 st.caption("No past projects recorded in `data/company.json`.")
+
+    with st.expander("Edit Company Profile", expanded=False):
+        with st.form("edit_company_profile_form"):
+            st.markdown("### Edit Company Information")
+            edit_name = st.text_input("Company Name", value=str(company.get("name", "")))
+            edit_business = st.text_area("Business Description", value=str(company.get("business", "")))
+
+            c_loc1, c_loc2 = st.columns(2)
+            with c_loc1:
+                edit_state = st.text_input("State", value=str(company.get("state", "")))
+            with c_loc2:
+                edit_city = st.text_input("City", value=str(company.get("city", "")))
+
+            edit_address = st.text_area("Address", value=str(company.get("address", "")))
+
+            c_con1, c_con2 = st.columns(2)
+            with c_con1:
+                edit_email = st.text_input("Email", value=str(company.get("email", "")))
+            with c_con2:
+                edit_phone = st.text_input("Phone", value=str(company.get("phone", "")))
+
+            c_fin1, c_fin2 = st.columns(2)
+            with c_fin1:
+                edit_turnover = st.number_input(
+                    "Annual Turnover (₹)",
+                    value=int(company.get("turnover", 0) or 0),
+                    min_value=0,
+                    step=100000,
+                )
+            with c_fin2:
+                edit_experience = st.number_input(
+                    "Experience (Years)",
+                    value=int(company.get("experience_years", 0) or 0),
+                    min_value=0,
+                    step=1,
+                )
+
+            st.markdown("#### Certificates")
+            current_certs = company.get("certificates", [])
+            certs_lines = []
+            for c in current_certs:
+                if isinstance(c, dict):
+                    certs_lines.append(f"{c.get('name', '')} | {c.get('expires', '')}")
+                else:
+                    certs_lines.append(str(c))
+            edit_certs_text = st.text_area(
+                "Certificates (Name | YYYY-MM-DD, one per line)",
+                value="\n".join(certs_lines),
+            )
+
+            st.markdown("#### Past Projects")
+            current_projs = company.get("past_projects", [])
+            projs_lines = []
+            for p in current_projs:
+                if isinstance(p, dict):
+                    projs_lines.append(str(p.get("title") or p.get("name") or p))
+                else:
+                    projs_lines.append(str(p))
+            edit_projs_text = st.text_area(
+                "Past Projects (one project per line)",
+                value="\n".join(projs_lines),
+            )
+
+            submitted = st.form_submit_button("Save Company Profile", type="primary")
+            if submitted:
+                if not edit_name.strip():
+                    st.error("Company name cannot be empty.")
+                else:
+                    parsed_certs = []
+                    cert_error = False
+                    for line in edit_certs_text.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if "|" in line:
+                            parts = line.split("|", 1)
+                            cname = parts[0].strip()
+                            cexpires = parts[1].strip()
+                            if not cname:
+                                st.error("Certificate name cannot be blank.")
+                                cert_error = True
+                                break
+                            if cexpires and not re.match(r"^\d{4}-\d{2}-\d{2}$", cexpires):
+                                st.error(f"Invalid expiry date format '{cexpires}'. Use YYYY-MM-DD.")
+                                cert_error = True
+                                break
+                            parsed_certs.append({"name": cname, "expires": cexpires})
+                        else:
+                            parsed_certs.append({"name": line, "expires": ""})
+
+                    parsed_projs = [p.strip() for p in edit_projs_text.splitlines() if p.strip()]
+
+                    if not cert_error:
+                        updated_company = {
+                            **company,
+                            "name": edit_name.strip(),
+                            "business": edit_business.strip(),
+                            "state": edit_state.strip(),
+                            "city": edit_city.strip(),
+                            "address": edit_address.strip(),
+                            "email": edit_email.strip(),
+                            "phone": edit_phone.strip(),
+                            "turnover": int(edit_turnover),
+                            "experience_years": int(edit_experience),
+                            "certificates": parsed_certs,
+                            "past_projects": parsed_projs,
+                        }
+                        save_json("company.json", updated_company)
+                        st.success("Company profile updated.")
+                        st.rerun()
 
     st.markdown('<div class="tm-section-title">Document Vault</div>', unsafe_allow_html=True)
     documents = load_documents()
