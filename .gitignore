@@ -6,6 +6,7 @@ venv/
 .env
 *.env
 .DS_Store
+%SystemDrive%/
 tendermind/data/*.pdf
 tendermind/data/seen.json
 tendermind/data/results.json

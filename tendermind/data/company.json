@@ -1,5 +1,5 @@
 {
-  "name": "Sample Tech Pvt Ltd",
+  "name": "Sample Technology Pvt Ltd",
   "business": "software development",
   "state": "Tamil Nadu",
   "turnover": 8000000,
@@ -13,5 +13,9 @@
   "past_projects": [
     "Developed e-governance web portal for state department (2023)",
     "Built cloud-based document management system for municipal corporation (2024)"
-  ]
+  ],
+  "city": "",
+  "address": "",
+  "email": "",
+  "phone": ""
 }
