@@ -124,15 +124,26 @@ def upsert_result(tender_entry: dict[str, Any]) -> list[dict[str, Any]]:
     return results
 
 
-def append_alert(url: str, alert_type: str, message: str) -> dict[str, Any]:
+def append_alert(
+    url: str,
+    alert_type: str,
+    message: str,
+    *,
+    pdf_url: str = "",
+    site_url: str = "",
+) -> dict[str, Any]:
     """Append a timestamped alert to alerts.json and return it."""
     alerts: list[dict[str, Any]] = load_json("alerts.json", [])
-    alert = {
+    alert: dict[str, Any] = {
         "url": url,
         "type": alert_type,
         "message": message,
         "timestamp": now_ist_iso(),
     }
+    if pdf_url:
+        alert["pdf_url"] = pdf_url
+    if site_url:
+        alert["site_url"] = site_url
     alerts.append(alert)
     save_json("alerts.json", alerts)
     return alert

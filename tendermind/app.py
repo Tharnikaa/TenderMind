@@ -11,8 +11,25 @@ from typing import Any
 
 import streamlit as st
 
+from company_profile import (
+    BUSINESS_CATEGORY_OPTIONS,
+    BUSINESS_CONSTITUTION_OPTIONS,
+    COMPLIANCE_DOCUMENT_ITEMS,
+    PAT_YEARS,
+    PROJECT_CATEGORY_OPTIONS,
+    PROJECT_STATUS_OPTIONS,
+    add_current_project,
+    add_previous_project,
+    attach_compliance_document,
+    get_compliance_completion_counts,
+    normalize_company_profile,
+    persist_company_profile,
+    remove_current_project,
+    remove_previous_project,
+    save_profile_pdf_to_vault,
+)
 from draft import generate_draft_and_checklist
-from extract import extract_requirements
+from extract import extract_deadline_from_pdf, extract_requirements
 from form_assistant import (
     FORM_SECTIONS,
     analyze_application_form,
@@ -52,11 +69,15 @@ from tntenders import (
     record_application_status_update,
 )
 from ui import (
+    alert_card_html,
+    clean_tender_title,
+    company_profile_stats_html,
     inject_stitch_theme,
     render_page_header,
     render_sidebar,
     segmented_bar_html,
     status_badge_html,
+    tender_links_html,
 )
 
 st.set_page_config(page_title="TenderMind — Procurement Desk", layout="wide")
@@ -87,24 +108,21 @@ def _render_dashboard(
 
     st.markdown('<div class="tm-section-title">Needs your attention</div>', unsafe_allow_html=True)
     if alerts:
-        for alert in reversed(alerts):
-            atype = alert.get("type", "info")
-            msg = alert.get("message", "")
-            ts = alert.get("timestamp", "")
-            url = alert.get("url", "")
-            label = f"[{atype}] {msg}"
-            if url:
-                label += f" — {url}"
-            if ts:
-                label += f" ({ts})"
-            if atype in ("load_failed", "discovery_error"):
-                st.error(label)
-            elif atype in ("page_changed", "tn_check_manual"):
-                st.warning(label)
-            elif atype == "tn_public_update":
-                st.success(label)
-            else:
-                st.info(label)
+        ordered_alerts = list(reversed(alerts))
+        visible_limit = 5
+        show_all = st.session_state.get("tm_show_all_alerts", False)
+        displayed = ordered_alerts if show_all else ordered_alerts[:visible_limit]
+        for alert in displayed:
+            st.markdown(alert_card_html(alert), unsafe_allow_html=True)
+        if len(ordered_alerts) > visible_limit:
+            toggle_label = (
+                "Show fewer"
+                if show_all
+                else f"Show all alerts ({len(ordered_alerts)})"
+            )
+            if st.button(toggle_label, key="tm_toggle_alerts"):
+                st.session_state["tm_show_all_alerts"] = not show_all
+                st.rerun()
     else:
         with st.container(border=True):
             st.write("No active alerts right now.")
@@ -175,11 +193,14 @@ def _render_tenders(
             else:
                 try:
                     with st.spinner("Extracting requirements and matching against company profile..."):
-                        reqs = extract_requirements(uploaded_pdf.read())
+                        pdf_bytes = uploaded_pdf.read()
+                        reqs = extract_requirements(pdf_bytes)
+                        deadline = extract_deadline_from_pdf(pdf_bytes)
                         report = match_requirements(reqs, company)
                         entry = {
                             "url": tender_url.strip(),
                             "title": tender_title.strip() or tender_url.strip(),
+                            "deadline": deadline,
                             "report": report,
                             "checklist": [],
                             "draft": "",
@@ -194,6 +215,11 @@ def _render_tenders(
     st.markdown('<div class="tm-section-title">Discovered tenders</div>', unsafe_allow_html=True)
     analyzed_urls = {r.get("url") for r in results}
     if seen:
+        alerts_by_url = {
+            str(a.get("url", "")): a
+            for a in load_json("alerts.json", [])
+            if a.get("url")
+        }
         for url, title in seen.items():
             is_done = url in analyzed_urls
             badge = (
@@ -201,12 +227,19 @@ def _render_tenders(
                 if is_done
                 else status_badge_html("Missing").replace("Missing", "Not yet analysed")
             )
+            alert_meta = alerts_by_url.get(url, {})
+            clean_title = clean_tender_title(title, url=url)
+            links_html = tender_links_html(
+                url,
+                pdf_url=str(alert_meta.get("pdf_url", "") or ""),
+                site_url=str(alert_meta.get("site_url", "") or ""),
+            )
             st.markdown(
                 f"""
                 <div class="tm-card tm-tender-card">
                     <div class="tm-tender-info">
-                        <div class="tm-tender-title">{html.escape(title)}</div>
-                        <div class="tm-mono tm-tender-url">{html.escape(url)}</div>
+                        <div class="tm-tender-title">{html.escape(clean_title)}</div>
+                        <div class="tm-tender-url">{links_html}</div>
                     </div>
                     <div class="tm-tender-status">{badge}</div>
                 </div>
@@ -240,12 +273,29 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
     )
     tender = results[chosen_idx]
     report = tender.get("report", [])
-    summary = score_report(report)
+    deadline = tender.get("deadline")
+    summary = score_report(report, deadline=deadline)
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Match Score", f"{summary['score']}%")
     c2.metric("Satisfied", f"{summary['satisfied']} / {summary['total']}")
     c3.metric("Listing Status", "Listed (≥85%)" if summary["listed"] else "Not listed")
+
+    if summary["deadline_passed"]:
+        deadline_badge = status_badge_html("Not satisfied").replace(
+            "Not satisfied", f"Deadline Passed · {deadline}"
+        )
+        st.markdown(
+            f"""
+            <div style="display:flex; align-items:center; gap:0.75rem; padding:0.75rem 1rem; border-radius:0.5rem; background:#FEF2F2; border:1px solid #FECACA; margin:0.5rem 0 0.75rem 0;">
+                {deadline_badge}
+                <span style="color:#991B1B; font-weight:500;">
+                    Eligibility Score: <strong>{summary['score']}%</strong> — The submission deadline ({html.escape(str(deadline))}) has passed.
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown(segmented_bar_html(report), unsafe_allow_html=True)
 
@@ -253,6 +303,37 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
         st.error("One or more mandatory requirements are Not satisfied. This tender is excluded from Matches.")
     elif summary["mandatory_warning"]:
         st.warning("One or more mandatory requirements are Missing or Need verification.")
+
+    with st.container(border=True):
+        st.markdown('<div class="tm-section-title">Pre-Submission & Deadline Checklist</div>', unsafe_allow_html=True)
+        if summary["deadline_passed"]:
+            dl_badge = status_badge_html("Not satisfied").replace("Not satisfied", f"Deadline Passed ({deadline})")
+        elif deadline:
+            dl_badge = status_badge_html("Satisfied").replace("Satisfied", f"Open until {deadline}")
+        else:
+            dl_badge = status_badge_html("Needs verification").replace("Needs verification", "Deadline not detected")
+        score_badge = (
+            status_badge_html("Satisfied").replace("Satisfied", f"{summary['score']}% (≥85%)")
+            if summary["score"] >= 85.0
+            else status_badge_html("Not satisfied").replace("Not satisfied", f"{summary['score']}% (<85%)")
+        )
+        mand_badge = (
+            status_badge_html("Not satisfied").replace("Not satisfied", "Failed")
+            if summary["mandatory_failed"]
+            else (
+                status_badge_html("Needs verification").replace("Needs verification", "Needs review")
+                if summary["mandatory_warning"]
+                else status_badge_html("Satisfied").replace("Satisfied", "All passed")
+            )
+        )
+        st.markdown(
+            f'<div style="display:flex; flex-direction:column; gap:0.45rem;">'
+            f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Submission Deadline</span>{dl_badge}</div>'
+            f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Eligibility Score Threshold (≥85%)</span>{score_badge}</div>'
+            f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Mandatory Requirements</span>{mand_badge}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
 
     st.markdown('<div class="tm-section-title">Eligibility requirements</div>', unsafe_allow_html=True)
     for idx, req in enumerate(report, start=1):
@@ -750,8 +831,8 @@ def _render_applications(applications: list[dict[str, Any]]) -> None:
             f"""
             <div class="tm-card tm-tender-card">
                 <div class="tm-tender-info">
-                    <div class="tm-tender-title">{html.escape(title)}</div>
-                    <div class="tm-mono tm-tender-url">{html.escape(url)}</div>
+                    <div class="tm-tender-title">{html.escape(clean_tender_title(title, url=url))}</div>
+                    <div class="tm-tender-url">{tender_links_html(url)}</div>
                     <div class="tm-mono" style="color:#45464D; margin-top:0.35rem; font-size:0.76rem;">
                         Tender ID: {html.escape(str(tender_id))} · Bid Ref: {html.escape(str(bid_ref))} · Deadline: {html.escape(str(next_deadline))}
                     </div>
@@ -871,19 +952,537 @@ def _render_applications(applications: list[dict[str, Any]]) -> None:
 
 
 def _render_company_profile(company: dict[str, Any]) -> None:
+    company = normalize_company_profile(company)
+    uploaded_docs, total_docs = get_compliance_completion_counts(company)
     render_page_header(
         "Company Profile",
-        "Company records used by the matching engine and proposal drafter.",
-        right_badge=company.get("state", "Not set"),
+        "Complete company, financial, project, technical, and compliance records used across matching, drafting, and form filling.",
+        right_badge=f"{uploaded_docs}/{total_docs} Docs · {company.get('state') or 'India'}",
     )
 
     with st.container(border=True):
-        st.markdown(f'<div class="tm-section-title">{html.escape(str(company.get("name", "Not configured")))}</div>', unsafe_allow_html=True)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Annual Turnover", f"₹{company.get('turnover', 0):,}")
-        c2.metric("Experience", f"{company.get('experience_years', 0)} years")
-        c3.metric("Primary Sector", str(company.get("business", "Not set")).title())
+        st.markdown(
+            f'<div class="tm-section-title">{html.escape(str(company.get("name") or "Not configured"))}</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(company_profile_stats_html(company), unsafe_allow_html=True)
 
+    prev_count = len(company.get("previous_projects") or [])
+    curr_count = len(company.get("current_projects") or [])
+    section_items = [
+        ("basic", "1. Basic Information"),
+        ("fin", "2. Financial Details"),
+        ("prev", f"3. Previous Projects ({prev_count})"),
+        ("curr", f"4. Current Projects ({curr_count})"),
+        ("tech", "5. Technical Capability"),
+        ("docs", f"6. Documents & Compliance ({uploaded_docs}/{total_docs})"),
+    ]
+    if "company_profile_section" not in st.session_state:
+        st.session_state["company_profile_section"] = "basic"
+    active_section = st.session_state["company_profile_section"]
+
+    with st.container(border=True):
+        st.caption("Select a profile section to view or edit:")
+        row1 = st.columns(3)
+        for idx, (sec_key, sec_label) in enumerate(section_items[:3]):
+            with row1[idx]:
+                if st.button(
+                    sec_label,
+                    key=f"cp_nav_{sec_key}",
+                    type="primary" if active_section == sec_key else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["company_profile_section"] = sec_key
+                    st.rerun()
+        row2 = st.columns(3)
+        for idx, (sec_key, sec_label) in enumerate(section_items[3:]):
+            with row2[idx]:
+                if st.button(
+                    sec_label,
+                    key=f"cp_nav_{sec_key}",
+                    type="primary" if active_section == sec_key else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["company_profile_section"] = sec_key
+                    st.rerun()
+
+    # ── 1. Basic Information ──────────────────────────────────────────────
+    if active_section == "basic":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">1. Basic Information</div>', unsafe_allow_html=True)
+            with st.form("company_basic_info_form"):
+                b_col1, b_col2 = st.columns(2)
+                with b_col1:
+                    edit_name = st.text_input("Company name *", value=str(company.get("name", "")))
+                with b_col2:
+                    cur_const = str(company.get("business_constitution", ""))
+                    const_opts = list(BUSINESS_CONSTITUTION_OPTIONS)
+                    if cur_const and cur_const not in const_opts:
+                        const_opts.append(cur_const)
+                    edit_constitution = st.selectbox(
+                        "Business constitution",
+                        options=const_opts,
+                        index=const_opts.index(cur_const) if cur_const in const_opts else 0,
+                    )
+
+                b_col3, b_col4, b_col5 = st.columns(3)
+                with b_col3:
+                    cur_year = int(company.get("year_of_establishment") or 0)
+                    max_yr = date.today().year
+                    edit_yoe = st.number_input(
+                        "Year of establishment",
+                        min_value=0,
+                        max_value=max_yr,
+                        value=cur_year if 0 <= cur_year <= max_yr else 0,
+                        step=1,
+                        help="Enter 4-digit year (e.g., 2018), or 0 if not set.",
+                    )
+                with b_col4:
+                    edit_pan = st.text_input("PAN", value=str(company.get("pan", "")), max_chars=10)
+                with b_col5:
+                    edit_gstin = st.text_input("GSTIN", value=str(company.get("gstin", "")), max_chars=15)
+
+                edit_reg_address = st.text_area(
+                    "Registered address",
+                    value=str(company.get("registered_address", "")),
+                    height=80,
+                )
+
+                cur_cats = [str(c) for c in (company.get("business_category") or [])]
+                cat_opts = list(BUSINESS_CATEGORY_OPTIONS)
+                for c in cur_cats:
+                    if c not in cat_opts:
+                        cat_opts.append(c)
+                edit_categories = st.multiselect(
+                    "Business category",
+                    options=cat_opts,
+                    default=cur_cats,
+                )
+
+                govt_reg = company.get("govt_contractor_registration") or {}
+                g_col1, g_col2 = st.columns([1, 2])
+                with g_col1:
+                    edit_govt_reg = st.radio(
+                        "Government contractor registration",
+                        options=["No", "Yes"],
+                        index=1 if govt_reg.get("registered") else 0,
+                        horizontal=True,
+                    )
+                with g_col2:
+                    edit_govt_details = st.text_input(
+                        "Registration details (Class / Department / Reg. No. / Validity)",
+                        value=str(govt_reg.get("details", "")),
+                        placeholder="e.g., Class I Contractor, PWD Tamil Nadu, Reg #12345, valid till 2028",
+                    )
+
+                st.markdown("#### Contact & Location")
+                c_loc1, c_loc2, c_loc3, c_loc4 = st.columns(4)
+                with c_loc1:
+                    edit_state = st.text_input("State", value=str(company.get("state", "")))
+                with c_loc2:
+                    edit_city = st.text_input("City", value=str(company.get("city", "")))
+                with c_loc3:
+                    edit_email = st.text_input("Email", value=str(company.get("email", "")))
+                with c_loc4:
+                    edit_phone = st.text_input("Phone", value=str(company.get("phone", "")))
+
+                if st.form_submit_button("Save Basic Information", type="primary"):
+                    if not edit_name.strip():
+                        st.error("Company name cannot be empty.")
+                    elif edit_yoe != 0 and (edit_yoe < 1900 or edit_yoe > date.today().year):
+                        st.error(f"Year of establishment must be between 1900 and {date.today().year}.")
+                    else:
+                        updated = {
+                            **company,
+                            "name": edit_name.strip(),
+                            "business_constitution": edit_constitution,
+                            "year_of_establishment": int(edit_yoe),
+                            "pan": edit_pan.strip().upper(),
+                            "gstin": edit_gstin.strip().upper(),
+                            "registered_address": edit_reg_address.strip(),
+                            "address": edit_reg_address.strip(),
+                            "business_category": edit_categories,
+                            "business": ", ".join(edit_categories) if edit_categories else str(company.get("business", "")),
+                            "govt_contractor_registration": {
+                                "registered": edit_govt_reg == "Yes",
+                                "details": edit_govt_details.strip(),
+                            },
+                            "state": edit_state.strip(),
+                            "city": edit_city.strip(),
+                            "email": edit_email.strip(),
+                            "phone": edit_phone.strip(),
+                        }
+                        persist_company_profile(updated)
+                        st.success("Basic information saved.")
+                        st.rerun()
+
+    # ── 2. Financial Details ──────────────────────────────────────────────
+    elif active_section == "fin":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">2. Financial Details (INR ₹)</div>', unsafe_allow_html=True)
+            with st.form("company_financial_form"):
+                st.markdown("#### Annual Turnover")
+                f_col1, f_col2, f_col3 = st.columns(3)
+                with f_col1:
+                    t_23_24 = st.number_input(
+                        "Annual turnover (2023–24)",
+                        min_value=0.0,
+                        value=float(company.get("turnover_2023_24", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+                with f_col2:
+                    t_24_25 = st.number_input(
+                        "Annual turnover (2024–25)",
+                        min_value=0.0,
+                        value=float(company.get("turnover_2024_25", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+                with f_col3:
+                    t_25_26 = st.number_input(
+                        "Annual turnover (2025–26)",
+                        min_value=0.0,
+                        value=float(company.get("turnover_2025_26", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+
+                st.markdown("#### Profit After Tax (PAT) for Last 5 Years")
+                pat_map = company.get("pat_last_5_years") or {}
+                pat_cols = st.columns(5)
+                pat_inputs: dict[str, float] = {}
+                for idx, fy in enumerate(PAT_YEARS):
+                    with pat_cols[idx]:
+                        pat_inputs[fy] = st.number_input(
+                            f"PAT ({fy})",
+                            value=float(pat_map.get(fy, 0.0) or 0.0),
+                            step=50000.0,
+                            format="%.2f",
+                        )
+
+                st.markdown("#### Solvency & Works Capacity")
+                s_col1, s_col2, s_col3 = st.columns(3)
+                with s_col1:
+                    solvency_amt = st.number_input(
+                        "Solvency amount",
+                        min_value=0.0,
+                        value=float(company.get("solvency_amount", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+                with s_col2:
+                    max_works_7yr = st.number_input(
+                        "Maximum annual turnover in works (last 7 years)",
+                        min_value=0.0,
+                        value=float(company.get("max_annual_turnover_works_7yr", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+                with s_col3:
+                    existing_commit = st.number_input(
+                        "Existing project commitments",
+                        min_value=0.0,
+                        value=float(company.get("existing_project_commitments", 0.0) or 0.0),
+                        step=100000.0,
+                        format="%.2f",
+                    )
+
+                if st.form_submit_button("Save Financial Details", type="primary"):
+                    updated = {
+                        **company,
+                        "turnover_2023_24": float(t_23_24),
+                        "turnover_2024_25": float(t_24_25),
+                        "turnover_2025_26": float(t_25_26),
+                        "pat_last_5_years": {fy: float(v) for fy, v in pat_inputs.items()},
+                        "solvency_amount": float(solvency_amt),
+                        "max_annual_turnover_works_7yr": float(max_works_7yr),
+                        "existing_project_commitments": float(existing_commit),
+                    }
+                    persist_company_profile(updated)
+                    st.success("Financial details saved.")
+                    st.rerun()
+
+    # ── 3. Previous Project Experience ────────────────────────────────────
+    elif active_section == "prev":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">3. Previous Project Experience</div>', unsafe_allow_html=True)
+            prev_projects = company.get("previous_projects") or []
+            if prev_projects:
+                for idx, proj in enumerate(prev_projects):
+                    if not isinstance(proj, dict):
+                        continue
+                    pid = str(proj.get("id") or idx)
+                    with st.container(border=True):
+                        p_top1, p_top2 = st.columns([5, 1])
+                        with p_top1:
+                            st.markdown(
+                                f"**{html.escape(str(proj.get('project_name') or 'Untitled'))}** · "
+                                f"{html.escape(str(proj.get('client_name') or 'N/A'))}"
+                            )
+                            st.caption(
+                                f"Category: {proj.get('project_category') or 'N/A'} · "
+                                f"Value: ₹{float(proj.get('contract_value') or 0):,.2f} · "
+                                f"Completed: {proj.get('completion_date') or 'N/A'} · "
+                                f"Status: {proj.get('project_status') or 'N/A'}"
+                            )
+                            cert_notes = []
+                            if proj.get("completion_certificate_name"):
+                                cert_notes.append(f"Completion Cert: `{proj['completion_certificate_name']}`")
+                            if proj.get("performance_certificate_name"):
+                                cert_notes.append(f"Performance Cert: `{proj['performance_certificate_name']}`")
+                            if cert_notes:
+                                st.markdown(" | ".join(cert_notes))
+                        with p_top2:
+                            if st.button("Remove", key=f"del_prev_proj_{pid}"):
+                                persist_company_profile(remove_previous_project(company, pid))
+                                st.success("Previous project removed.")
+                                st.rerun()
+            else:
+                st.caption("No previous projects added yet. Use the form below to add one.")
+
+            st.markdown("#### Add Previous Project")
+            with st.form("add_prev_project_form", clear_on_submit=True):
+                pp1, pp2 = st.columns(2)
+                with pp1:
+                    p_name = st.text_input("Project name *")
+                    p_cat = st.selectbox("Project category", options=list(PROJECT_CATEGORY_OPTIONS))
+                    p_date = st.date_input("Completion date", value=date.today())
+                with pp2:
+                    p_client = st.text_input("Client name *")
+                    p_val = st.number_input("Contract value (₹)", min_value=0.0, step=100000.0, format="%.2f")
+                    p_status = st.selectbox("Project status", options=list(PROJECT_STATUS_OPTIONS))
+
+                up1, up2 = st.columns(2)
+                with up1:
+                    comp_cert_file = st.file_uploader(
+                        "Completion certificate (PDF)",
+                        type=["pdf"],
+                        key="prev_proj_comp_cert",
+                    )
+                with up2:
+                    perf_cert_file = st.file_uploader(
+                        "Performance certificate (PDF)",
+                        type=["pdf"],
+                        key="prev_proj_perf_cert",
+                    )
+
+                if st.form_submit_button("Add Previous Project", type="primary"):
+                    if not p_name.strip() or not p_client.strip():
+                        st.error("Project name and Client name are required.")
+                    else:
+                        comp_doc_id = None
+                        comp_doc_name = None
+                        if comp_cert_file is not None:
+                            doc_rec = save_profile_pdf_to_vault(
+                                comp_cert_file.name,
+                                comp_cert_file.read(),
+                                label=f"Completion Certificate - {p_name.strip()}",
+                                doc_type="Experience Certificate",
+                            )
+                            comp_doc_id = doc_rec["id"]
+                            comp_doc_name = comp_cert_file.name
+
+                        perf_doc_id = None
+                        perf_doc_name = None
+                        if perf_cert_file is not None:
+                            doc_rec = save_profile_pdf_to_vault(
+                                perf_cert_file.name,
+                                perf_cert_file.read(),
+                                label=f"Performance Certificate - {p_name.strip()}",
+                                doc_type="Performance Certificate",
+                            )
+                            perf_doc_id = doc_rec["id"]
+                            perf_doc_name = perf_cert_file.name
+
+                        updated = add_previous_project(
+                            company,
+                            {
+                                "project_name": p_name.strip(),
+                                "client_name": p_client.strip(),
+                                "project_category": p_cat,
+                                "contract_value": float(p_val),
+                                "completion_date": p_date.isoformat(),
+                                "project_status": p_status,
+                                "completion_certificate_doc_id": comp_doc_id,
+                                "completion_certificate_name": comp_doc_name,
+                                "performance_certificate_doc_id": perf_doc_id,
+                                "performance_certificate_name": perf_doc_name,
+                            },
+                        )
+                        persist_company_profile(updated)
+                        st.success(f"Added previous project: {p_name.strip()}")
+                        st.rerun()
+
+    # ── 4. Current Projects ───────────────────────────────────────────────
+    elif active_section == "curr":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">4. Current Projects</div>', unsafe_allow_html=True)
+            curr_projects = company.get("current_projects") or []
+            if curr_projects:
+                total_remaining = sum(float(p.get("remaining_work_value") or 0) for p in curr_projects if isinstance(p, dict))
+                st.caption(f"{len(curr_projects)} active project(s) · Total remaining work value: ₹{total_remaining:,.2f}")
+                for idx, proj in enumerate(curr_projects):
+                    if not isinstance(proj, dict):
+                        continue
+                    pid = str(proj.get("id") or idx)
+                    with st.container(border=True):
+                        c_top1, c_top2 = st.columns([5, 1])
+                        with c_top1:
+                            st.markdown(
+                                f"**{html.escape(str(proj.get('project_name') or 'Untitled'))}** · "
+                                f"{html.escape(str(proj.get('client_name') or 'N/A'))}"
+                            )
+                            st.caption(
+                                f"Contract Value: ₹{float(proj.get('contract_value') or 0):,.2f} · "
+                                f"Remaining Work Value: ₹{float(proj.get('remaining_work_value') or 0):,.2f} · "
+                                f"Expected Completion: {proj.get('expected_completion_date') or 'N/A'}"
+                            )
+                        with c_top2:
+                            if st.button("Remove", key=f"del_curr_proj_{pid}"):
+                                persist_company_profile(remove_current_project(company, pid))
+                                st.success("Current project removed.")
+                                st.rerun()
+            else:
+                st.caption("No current projects added yet.")
+
+            st.markdown("#### Add Current Project")
+            with st.form("add_curr_project_form", clear_on_submit=True):
+                cp1, cp2 = st.columns(2)
+                with cp1:
+                    cp_name = st.text_input("Project name *")
+                    cp_val = st.number_input("Contract value (₹)", min_value=0.0, step=100000.0, format="%.2f")
+                    cp_date = st.date_input("Expected completion date", value=date.today())
+                with cp2:
+                    cp_client = st.text_input("Client name *")
+                    cp_rem = st.number_input("Remaining work value (₹)", min_value=0.0, step=100000.0, format="%.2f")
+
+                if st.form_submit_button("Add Current Project", type="primary"):
+                    if not cp_name.strip() or not cp_client.strip():
+                        st.error("Project name and Client name are required.")
+                    else:
+                        updated = add_current_project(
+                            company,
+                            {
+                                "project_name": cp_name.strip(),
+                                "client_name": cp_client.strip(),
+                                "contract_value": float(cp_val),
+                                "remaining_work_value": float(cp_rem),
+                                "expected_completion_date": cp_date.isoformat(),
+                            },
+                        )
+                        persist_company_profile(updated)
+                        st.success(f"Added current project: {cp_name.strip()}")
+                        st.rerun()
+
+    # ── 5. Technical Capability ───────────────────────────────────────────
+    elif active_section == "tech":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">5. Technical Capability</div>', unsafe_allow_html=True)
+            tech = company.get("technical_capability") or {}
+            with st.form("company_tech_capability_form"):
+                t_col1, t_col2, t_col3 = st.columns(3)
+                with t_col1:
+                    t_total = st.number_input(
+                        "Total technical personnel",
+                        min_value=0,
+                        value=int(tech.get("total_technical_personnel") or 0),
+                        step=1,
+                    )
+                with t_col2:
+                    t_eng = st.number_input(
+                        "Qualified engineers",
+                        min_value=0,
+                        value=int(tech.get("qualified_engineers") or 0),
+                        step=1,
+                    )
+                with t_col3:
+                    t_skilled = st.number_input(
+                        "Skilled workforce",
+                        min_value=0,
+                        value=int(tech.get("skilled_workforce") or 0),
+                        step=1,
+                    )
+
+                t_machinery = st.text_area(
+                    "Available machinery/equipment",
+                    value=str(tech.get("available_machinery_equipment") or ""),
+                    placeholder="List owned/leased machinery, testing equipment, vehicles, servers, etc.",
+                    height=90,
+                )
+                t_certs = st.text_area(
+                    "Quality and safety certifications",
+                    value=str(tech.get("quality_safety_certifications") or ""),
+                    placeholder="e.g., ISO 9001:2015, ISO 14001, ISO 45001, CMMI Level 3",
+                    height=90,
+                )
+
+                if st.form_submit_button("Save Technical Capability", type="primary"):
+                    updated = {
+                        **company,
+                        "technical_capability": {
+                            "total_technical_personnel": int(t_total),
+                            "qualified_engineers": int(t_eng),
+                            "skilled_workforce": int(t_skilled),
+                            "available_machinery_equipment": t_machinery.strip(),
+                            "quality_safety_certifications": t_certs.strip(),
+                        },
+                    }
+                    persist_company_profile(updated)
+                    st.success("Technical capability saved.")
+                    st.rerun()
+
+    # ── 6. Documents & Compliance ─────────────────────────────────────────
+    elif active_section == "docs":
+        with st.container(border=True):
+            st.markdown('<div class="tm-section-title">6. Documents & Compliance Checklist</div>', unsafe_allow_html=True)
+            st.caption(
+                f"Upload PDF documents for each compliance requirement ({uploaded_docs} of {total_docs} uploaded). "
+                "Uploaded files are automatically stored in the Document Vault for tender form filling."
+            )
+            comp_docs = company.get("compliance_documents") or {}
+            for item in COMPLIANCE_DOCUMENT_ITEMS:
+                dkey = item["key"]
+                dlabel = item["label"]
+                dtype = item["doc_type"]
+                existing_doc = comp_docs.get(dkey)
+                is_done = bool(existing_doc)
+                badge = (
+                    status_badge_html("Mapped").replace("Mapped", "Uploaded")
+                    if is_done
+                    else status_badge_html("Needs verification").replace("Needs verification", "Pending")
+                )
+
+                with st.container(border=True):
+                    c1, c2, c3 = st.columns([3, 3, 1.5])
+                    with c1:
+                        st.markdown(f"**{html.escape(dlabel)}** &nbsp; {badge}", unsafe_allow_html=True)
+                        if is_done:
+                            st.caption(f"File: `{existing_doc.get('file_name', 'document.pdf')}`")
+                    with c2:
+                        pdf_file = st.file_uploader(
+                            f"Upload {dlabel} (PDF)",
+                            type=["pdf"],
+                            key=f"comp_doc_up_{dkey}",
+                            label_visibility="collapsed",
+                        )
+                    with c3:
+                        if st.button("Save PDF", key=f"comp_doc_save_{dkey}", use_container_width=True):
+                            if pdf_file is None:
+                                st.warning("Choose a PDF file first.")
+                            else:
+                                doc_rec = save_profile_pdf_to_vault(
+                                    pdf_file.name,
+                                    pdf_file.read(),
+                                    label=dlabel,
+                                    doc_type=dtype,
+                                )
+                                updated = attach_compliance_document(company, dkey, doc_rec)
+                                persist_company_profile(updated)
+                                st.success(f"Uploaded {dlabel}.")
+                                st.rerun()
+
+    st.markdown('<div class="tm-section-title">Certificates & Document Vault</div>', unsafe_allow_html=True)
     col_certs, col_proj = st.columns(2)
     with col_certs:
         with st.container(border=True):
@@ -910,123 +1509,13 @@ def _render_company_profile(company: dict[str, Any]) -> None:
 
     with col_proj:
         with st.container(border=True):
-            st.markdown('<div class="tm-section-title">Past projects</div>', unsafe_allow_html=True)
+            st.markdown('<div class="tm-section-title">Past project summaries (for AI matching)</div>', unsafe_allow_html=True)
             projects = company.get("past_projects", [])
             if projects:
                 for proj in projects:
                     st.write(f"- {proj}")
             else:
                 st.caption("No past projects recorded in `data/company.json`.")
-
-    with st.expander("Edit Company Profile", expanded=False):
-        with st.form("edit_company_profile_form"):
-            st.markdown("### Edit Company Information")
-            edit_name = st.text_input("Company Name", value=str(company.get("name", "")))
-            edit_business = st.text_area("Business Description", value=str(company.get("business", "")))
-
-            c_loc1, c_loc2 = st.columns(2)
-            with c_loc1:
-                edit_state = st.text_input("State", value=str(company.get("state", "")))
-            with c_loc2:
-                edit_city = st.text_input("City", value=str(company.get("city", "")))
-
-            edit_address = st.text_area("Address", value=str(company.get("address", "")))
-
-            c_con1, c_con2 = st.columns(2)
-            with c_con1:
-                edit_email = st.text_input("Email", value=str(company.get("email", "")))
-            with c_con2:
-                edit_phone = st.text_input("Phone", value=str(company.get("phone", "")))
-
-            c_fin1, c_fin2 = st.columns(2)
-            with c_fin1:
-                edit_turnover = st.number_input(
-                    "Annual Turnover (₹)",
-                    value=int(company.get("turnover", 0) or 0),
-                    min_value=0,
-                    step=100000,
-                )
-            with c_fin2:
-                edit_experience = st.number_input(
-                    "Experience (Years)",
-                    value=int(company.get("experience_years", 0) or 0),
-                    min_value=0,
-                    step=1,
-                )
-
-            st.markdown("#### Certificates")
-            current_certs = company.get("certificates", [])
-            certs_lines = []
-            for c in current_certs:
-                if isinstance(c, dict):
-                    certs_lines.append(f"{c.get('name', '')} | {c.get('expires', '')}")
-                else:
-                    certs_lines.append(str(c))
-            edit_certs_text = st.text_area(
-                "Certificates (Name | YYYY-MM-DD, one per line)",
-                value="\n".join(certs_lines),
-            )
-
-            st.markdown("#### Past Projects")
-            current_projs = company.get("past_projects", [])
-            projs_lines = []
-            for p in current_projs:
-                if isinstance(p, dict):
-                    projs_lines.append(str(p.get("title") or p.get("name") or p))
-                else:
-                    projs_lines.append(str(p))
-            edit_projs_text = st.text_area(
-                "Past Projects (one project per line)",
-                value="\n".join(projs_lines),
-            )
-
-            submitted = st.form_submit_button("Save Company Profile", type="primary")
-            if submitted:
-                if not edit_name.strip():
-                    st.error("Company name cannot be empty.")
-                else:
-                    parsed_certs = []
-                    cert_error = False
-                    for line in edit_certs_text.splitlines():
-                        line = line.strip()
-                        if not line:
-                            continue
-                        if "|" in line:
-                            parts = line.split("|", 1)
-                            cname = parts[0].strip()
-                            cexpires = parts[1].strip()
-                            if not cname:
-                                st.error("Certificate name cannot be blank.")
-                                cert_error = True
-                                break
-                            if cexpires and not re.match(r"^\d{4}-\d{2}-\d{2}$", cexpires):
-                                st.error(f"Invalid expiry date format '{cexpires}'. Use YYYY-MM-DD.")
-                                cert_error = True
-                                break
-                            parsed_certs.append({"name": cname, "expires": cexpires})
-                        else:
-                            parsed_certs.append({"name": line, "expires": ""})
-
-                    parsed_projs = [p.strip() for p in edit_projs_text.splitlines() if p.strip()]
-
-                    if not cert_error:
-                        updated_company = {
-                            **company,
-                            "name": edit_name.strip(),
-                            "business": edit_business.strip(),
-                            "state": edit_state.strip(),
-                            "city": edit_city.strip(),
-                            "address": edit_address.strip(),
-                            "email": edit_email.strip(),
-                            "phone": edit_phone.strip(),
-                            "turnover": int(edit_turnover),
-                            "experience_years": int(edit_experience),
-                            "certificates": parsed_certs,
-                            "past_projects": parsed_projs,
-                        }
-                        save_json("company.json", updated_company)
-                        st.success("Company profile updated.")
-                        st.rerun()
 
     st.markdown('<div class="tm-section-title">Document Vault</div>', unsafe_allow_html=True)
     documents = load_documents()
@@ -1147,7 +1636,9 @@ def main() -> None:
     alerts: list[dict[str, Any]] = load_json("alerts.json", [])
     applications: list[dict[str, Any]] = load_applications()
 
-    qualifying_count = sum(1 for r in results if score_report(r.get("report", []))["listed"])
+    qualifying_count = sum(
+        1 for r in results if score_report(r.get("report", []), deadline=r.get("deadline"))["listed"]
+    )
 
     if "tm_active_view" not in st.session_state:
         st.session_state["tm_active_view"] = "Dashboard"

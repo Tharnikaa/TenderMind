@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -241,13 +242,8 @@ def _normalize_requirement(raw: dict[str, Any], page_map: dict[int, str]) -> dic
     }
 
 
-def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
-    """Extract and verify tender requirements from a PDF."""
-    pages = read_pdf_pages(pdf_source)
-    if not any(p.get("text", "").strip() for p in pages):
-        raise ValueError(
-            "No selectable text found in this PDF (it may be scanned or blank). OCR is not supported."
-        )
+def extract_requirements_from_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extract, verify, and deduplicate tender requirements from page dicts."""
     page_map = {p["page"]: p["text"] for p in pages}
     chunks = chunk_pages(pages)
 
@@ -269,3 +265,81 @@ def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]
                 requirements.append(_normalize_requirement(item, page_map))
 
     return deduplicate_requirements(requirements)
+
+
+def extract_requirements_from_text(text: str, page_size: int = 15000) -> list[dict[str, Any]]:
+    """Extract and verify tender requirements from plain/HTML-stripped text."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        raise ValueError("No readable text found on the tender page.")
+
+    pages: list[dict[str, Any]] = []
+    for idx in range(0, len(cleaned), page_size):
+        pages.append({"page": len(pages) + 1, "text": cleaned[idx : idx + page_size]})
+    return extract_requirements_from_pages(pages)
+
+
+_DEADLINE_LINE_RE = re.compile(
+    r"(?:last\s+date(?:\s+and\s+time)?\s+(?:of|for)\s+(?:closing|online\s+submission|submission)|"
+    r"closing\s+(?:date|of\s+online\s+submission)|due\s+date|submission\s+deadline|"
+    r"bid\s+submission\s+end|closes?\s+on)\b[^\n]{0,120}",
+    re.IGNORECASE,
+)
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_ISO_DATE_RE = re.compile(r"(?<!\d)(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])(?!\d)")
+_DMY_DATE_RE = re.compile(r"(?<!\d)(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2})(?!\d)")
+_DMY_TEXT_RE = re.compile(
+    r"(?<!\d)(0?[1-9]|[12]\d|3[01])\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[,\s]+(20\d{2})(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def extract_tender_deadline(text: str) -> str | None:
+    """Extract the tender submission/closing deadline as YYYY-MM-DD, or None."""
+    raw = str(text or "")
+    if not raw.strip():
+        return None
+    flat = re.sub(r"\s+", " ", raw)
+    candidates: list[date] = []
+    for match in _DEADLINE_LINE_RE.finditer(flat):
+        window = flat[match.start() : match.end() + 80]
+        for m in _ISO_DATE_RE.finditer(window):
+            try:
+                candidates.append(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+            except ValueError:
+                pass
+        for m in _DMY_DATE_RE.finditer(window):
+            try:
+                candidates.append(date(int(m.group(3)), int(m.group(2)), int(m.group(1))))
+            except ValueError:
+                pass
+        for m in _DMY_TEXT_RE.finditer(window):
+            mon = _MONTH_MAP.get(m.group(2).lower(), 0)
+            if mon:
+                try:
+                    candidates.append(date(int(m.group(3)), mon, int(m.group(1))))
+                except ValueError:
+                    pass
+    return max(candidates).isoformat() if candidates else None
+
+
+def extract_deadline_from_pdf(pdf_source: str | Path | bytes) -> str | None:
+    """Extract the tender submission deadline from the first 5 pages of a PDF."""
+    pages = read_pdf_pages(pdf_source)
+    sample = "\n".join(p.get("text", "") for p in pages[:5])
+    return extract_tender_deadline(sample)
+
+
+def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
+    """Extract and verify tender requirements from a PDF."""
+    pages = read_pdf_pages(pdf_source)
+    if not any(p.get("text", "").strip() for p in pages):
+        raise ValueError(
+            "No selectable text found in this PDF (it may be scanned or blank). OCR is not supported."
+        )
+    return extract_requirements_from_pages(pages)

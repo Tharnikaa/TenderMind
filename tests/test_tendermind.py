@@ -464,3 +464,142 @@ def test_worker_ignores_visitor_counter_and_dedupes_dead_link(
     with patch.object(worker.requests, "get", side_effect=run2):
         alerts2 = worker.run_watchlist_check()
     assert alerts2 == []
+
+
+def test_find_pdf_url_detects_iframe_and_dynamic_head_pdf() -> None:
+    iframe_resp = MagicMock(
+        text='<html><body><iframe src="/docs/tender_nit_2027.pdf"></iframe></body></html>',
+        headers={"Content-Type": "text/html"},
+    )
+    iframe_resp.raise_for_status = MagicMock()
+    with patch.object(discover.requests, "get", return_value=iframe_resp):
+        assert (
+            discover.find_pdf_url_on_page("https://example.gov.in/tender/1")
+            == "https://example.gov.in/docs/tender_nit_2027.pdf"
+        )
+
+    dynamic_page = MagicMock(
+        text='<html><body><a href="/DownloadServlet?id=42">Download NIT Document</a></body></html>',
+        headers={"Content-Type": "text/html"},
+    )
+    dynamic_page.raise_for_status = MagicMock()
+    head_resp = MagicMock(
+        url="https://example.gov.in/DownloadServlet?id=42",
+        headers={"Content-Type": "application/pdf"},
+    )
+    with patch.object(discover.requests, "get", return_value=dynamic_page), patch.object(
+        discover.requests, "head", return_value=head_resp
+    ):
+        assert (
+            discover.find_pdf_url_on_page("https://example.gov.in/tender/2")
+            == "https://example.gov.in/DownloadServlet?id=42"
+        )
+
+
+def test_worker_auto_analyzes_html_tender_when_no_pdf(
+    isolated_data_dir: Path,
+) -> None:
+    storage.save_json(
+        "company.json",
+        {
+            "name": "Apex Infra",
+            "turnover": 50000000,
+            "experience_years": 8,
+        },
+    )
+    html_body = (
+        "<html><body><h1>Tender Notice 2027</h1>"
+        "<p>Bidder must have minimum annual turnover of Rs. 20000000 in the last 3 years.</p>"
+        "<p>Bidder must have at least 5 years of experience in civil works.</p>"
+        "</body></html>"
+    )
+    html_resp = MagicMock(
+        text=html_body,
+        content=html_body.encode("utf-8"),
+        headers={"Content-Type": "text/html"},
+    )
+    html_resp.raise_for_status = MagicMock()
+
+    mock_llm_reqs = [
+        {
+            "type": "turnover",
+            "text": "Bidder must have minimum annual turnover of Rs. 20000000 in the last 3 years.",
+            "page": 1,
+            "mandatory": True,
+            "value": 20000000,
+        },
+        {
+            "type": "experience",
+            "text": "Bidder must have at least 5 years of experience in civil works.",
+            "page": 1,
+            "mandatory": True,
+            "value": 5,
+        },
+    ]
+
+    with patch.object(
+        worker,
+        "discover_tenders",
+        return_value=[{"url": "https://dept.gov.in/tender/html-only", "title": "HTML Tender"}],
+    ), patch.object(
+        discover.requests, "get", return_value=html_resp
+    ), patch(
+        "extract.ask_llm_json", return_value=mock_llm_reqs
+    ):
+        found = worker.run_discovery_job()
+
+    assert len(found) == 1
+    results = storage.load_json("results.json", [])
+    assert len(results) == 1
+    assert results[0]["url"] == "https://dept.gov.in/tender/html-only"
+    assert all(r["verified"] is True and r["status"] == "Satisfied" for r in results[0]["report"])
+
+    alerts = storage.load_json("alerts.json", [])
+    assert any("100.0% match" in a["message"] for a in alerts)
+
+
+def test_certificate_matches_compliance_documents_and_deadline_scoring() -> None:
+    company = {
+        "name": "Kaveri Structural & Civil Works Pvt Ltd",
+        "pan": "AADCK4821M",
+        "gstin": "33AADCK4821M1Z4",
+        "solvency_amount": 2500000,
+        "certificates": [{"name": "ISO 9001:2015", "expires": "2027-09-30"}],
+        "compliance_documents": {
+            "pan_card": {"doc_id": "1"},
+            "gst_certificate": {"doc_id": "2"},
+            "epfo_registration": {"doc_id": "3"},
+            "esic_registration": {"doc_id": "4"},
+            "solvency_certificate": {"doc_id": "5"},
+            "audited_financial_statements_5yr": {"doc_id": "6"},
+        },
+        "previous_projects": [
+            {
+                "project_name": "Polycarbonate Walkway",
+                "completion_certificate_doc_id": "c1",
+                "performance_certificate_doc_id": "p1",
+            }
+        ],
+    }
+    reqs = [
+        {"type": "certificate", "value": "PAN", "text": "Permanent Account Number", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "GSTIN", "text": "GSTIN", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "ESI & EPF Registration", "text": "ESI & EPF", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "Solvency Certificate", "text": "Solvency", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "Profit & Loss statement", "text": "P&L", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "Completion Certificate", "text": "Completion", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "Performance Report", "text": "Performance", "mandatory": True, "verified": True},
+        {"type": "certificate", "value": "ISO 9001", "text": "ISO 9001", "mandatory": True, "verified": True},
+    ]
+    report = match.match_requirements(reqs, company, today=date(2027, 1, 1))
+    assert all(r["status"] == "Satisfied" for r in report)
+
+    deadline = extract.extract_tender_deadline(
+        "xi) Last date and time of closing of online submission of tenders: 23/12/2026 (11:30 Hours)"
+    )
+    assert deadline == "2026-12-23"
+
+    summary = match.score_report(report, deadline=deadline, today=date(2027, 1, 1))
+    assert summary["score"] == 100.0
+    assert summary["deadline_passed"] is True
+    assert summary["listed"] is False

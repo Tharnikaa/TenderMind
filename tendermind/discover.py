@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from datetime import date, datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
+import requests
 from tavily import TavilyClient
 
 from storage import load_json, save_json
@@ -30,6 +32,9 @@ LIST_PAGE_MARKERS = (
     "corrigendumlist",
     "archive",
     "archived",
+    "press-release",
+    "pressrelease",
+    "press release",
 )
 OLD_YEAR_PATTERN = re.compile(r"(?<!\d)(201\d|202[0-5])(?!\d)")
 CURRENT_YEAR_PATTERN = re.compile(r"(?<!\d)(202[6-9]|203\d)(?!\d)")
@@ -256,3 +261,136 @@ def discover_tenders(
         save_json("seen.json", seen)
 
     return newly_found
+
+
+DEFAULT_HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+_PDF_HREF_RE = re.compile(r'<a\b[^>]*href=["\']([^"\']+\.pdf[^"\']*)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
+_EMBED_PDF_RE = re.compile(
+    r'<(?:iframe|embed|object)\b[^>]*\b(?:src|data)=["\']([^"\']+\.pdf[^"\']*)["\']',
+    re.IGNORECASE,
+)
+_ANY_LINK_RE = re.compile(r'<a\b[^>]*href=["\']([^"\'#]+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
+_TENDER_PDF_HINT_RE = re.compile(r"(tender|nit|rfp|rfq|bid|corrigendum|notice|document|download)", re.IGNORECASE)
+
+
+def _strip_html_for_extraction(raw_html: str) -> str:
+    """Convert raw HTML into clean readable text for LLM requirement extraction."""
+    cleaned = re.sub(
+        r"<(script|style|noscript)\b[^>]*>[\s\S]*?</\1>",
+        " ",
+        raw_html,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def find_pdf_url_on_page(page_url: str, timeout: int = 15) -> str:
+    """Return a direct PDF URL if page_url is a PDF or links/embeds a tender PDF."""
+    if not page_url:
+        return ""
+    parsed = urlparse(page_url)
+    if parsed.path.lower().endswith(".pdf") or ".pdf" in parsed.query.lower():
+        return page_url
+    try:
+        resp = requests.get(page_url, headers=DEFAULT_HTTP_HEADERS, timeout=timeout)
+        resp.raise_for_status()
+    except Exception:
+        return ""
+    content_type = resp.headers.get("Content-Type", "").lower()
+    if "application/pdf" in content_type:
+        return page_url
+
+    candidates: list[tuple[int, str]] = []
+    for href, anchor_text in _PDF_HREF_RE.findall(resp.text):
+        full_url = urljoin(page_url, href.strip())
+        score = 1 if _TENDER_PDF_HINT_RE.search(f"{href} {anchor_text}") else 0
+        candidates.append((score, full_url))
+    for src in _EMBED_PDF_RE.findall(resp.text):
+        full_url = urljoin(page_url, src.strip())
+        score = 1 if _TENDER_PDF_HINT_RE.search(src) else 0
+        candidates.append((score, full_url))
+
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+
+    # Probe dynamic download links without .pdf extension (e.g., DownloadServlet?id=...)
+    hint_links: list[str] = []
+    for href, anchor_text in _ANY_LINK_RE.findall(resp.text):
+        if _TENDER_PDF_HINT_RE.search(f"{href} {anchor_text}"):
+            full_url = urljoin(page_url, href.strip())
+            if full_url not in hint_links and full_url.startswith(("http://", "https://")):
+                hint_links.append(full_url)
+        if len(hint_links) >= 3:
+            break
+
+    for candidate_url in hint_links:
+        try:
+            head_resp = requests.head(
+                candidate_url,
+                headers=DEFAULT_HTTP_HEADERS,
+                allow_redirects=True,
+                timeout=min(timeout, 5),
+            )
+            if "application/pdf" in head_resp.headers.get("Content-Type", "").lower():
+                return head_resp.url or candidate_url
+        except Exception:
+            continue
+
+    return ""
+
+
+def fetch_tender_source(
+    page_url: str,
+    pdf_url: str = "",
+    timeout: int = 15,
+) -> dict[str, Any] | None:
+    """Fetch tender PDF bytes if available, otherwise fall back to HTML/Tavily text."""
+    target_pdf = (pdf_url or "").strip()
+    if not target_pdf and page_url:
+        target_pdf = find_pdf_url_on_page(page_url, timeout=timeout)
+
+    if target_pdf:
+        try:
+            resp = requests.get(target_pdf, headers=DEFAULT_HTTP_HEADERS, timeout=timeout)
+            resp.raise_for_status()
+            ctype = resp.headers.get("Content-Type", "").lower()
+            if resp.content and ("pdf" in ctype or resp.content.lstrip().startswith(b"%PDF")):
+                return {"kind": "pdf", "pdf_bytes": resp.content, "pdf_url": target_pdf}
+        except Exception:
+            pass
+
+    visible_text = ""
+    if page_url:
+        try:
+            resp = requests.get(page_url, headers=DEFAULT_HTTP_HEADERS, timeout=timeout)
+            resp.raise_for_status()
+            visible_text = _strip_html_for_extraction(resp.text)
+        except Exception:
+            visible_text = ""
+
+    if len(visible_text) < 200 and page_url:
+        api_key = os.environ.get("TAVILY_API_KEY")
+        if api_key:
+            try:
+                client = TavilyClient(api_key=api_key)
+                extracted = client.extract(urls=[page_url])
+                for item in extracted.get("results", []):
+                    raw_content = str(item.get("raw_content", "") or "").strip()
+                    if len(raw_content) > len(visible_text):
+                        visible_text = raw_content
+            except Exception:
+                pass
+
+    if len(visible_text) >= 100:
+        return {"kind": "text", "text": visible_text, "pdf_url": target_pdf}
+
+    return None

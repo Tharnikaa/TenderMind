@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import html
+import re
+from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import streamlit as st
 
@@ -396,6 +399,120 @@ def inject_stitch_theme() -> None:
             background-color: var(--tm-surface-low);
             margin: 0.6rem 0 0.35rem 0;
         }
+
+        .tm-alert-card {
+            background-color: #FFFFFF;
+            border: 1px solid var(--tm-outline-variant);
+            border-left-width: 3px;
+            border-radius: 6px;
+            padding: 0.78rem 1rem;
+            margin-bottom: 0.55rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.32rem;
+        }
+
+        .tm-alert-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .tm-alert-main {
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            flex: 1 1 260px;
+            min-width: 0;
+            flex-wrap: wrap;
+        }
+
+        .tm-alert-title {
+            font-size: 0.92rem;
+            font-weight: 500;
+            color: var(--tm-ink);
+            line-height: 1.38;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .tm-alert-time {
+            font-family: 'Source Code Pro', monospace;
+            font-size: 0.75rem;
+            color: var(--tm-ink-muted);
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .tm-alert-meta {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-size: 0.78rem;
+            color: var(--tm-ink-muted);
+        }
+
+        .tm-alert-link {
+            color: #1D4ED8;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .tm-alert-link:hover {
+            text-decoration: underline;
+        }
+
+        .tm-profile-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.9rem;
+            margin-top: 0.5rem;
+        }
+
+        @media (max-width: 768px) {
+            .tm-profile-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .tm-profile-stat {
+            background-color: var(--tm-surface);
+            border: 1px solid var(--tm-outline-variant);
+            border-radius: 6px;
+            padding: 0.9rem 1.05rem;
+            min-width: 0;
+        }
+
+        .tm-profile-label {
+            font-size: 0.72rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--tm-ink-muted);
+            margin-bottom: 0.35rem;
+        }
+
+        .tm-profile-value {
+            font-family: 'Inter', sans-serif;
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: var(--tm-ink);
+            line-height: 1.3;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .tm-profile-value.tm-mono-num {
+            font-family: 'Source Code Pro', monospace;
+        }
+
+        .tm-profile-sub {
+            font-size: 0.78rem;
+            color: var(--tm-ink-muted);
+            margin-top: 0.25rem;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -523,3 +640,187 @@ def segmented_bar_html(report: list[dict[str, Any]]) -> str:
                 f'<div style="width: {pct:.2f}%; background-color: {colors[key]};" title="{key}: {counts[key]}"></div>'
             )
     return f'<div class="tm-seg-bar">{"".join(segments)}</div>'
+
+
+ALERT_META: dict[str, tuple[str, str, str]] = {
+    "new_tender": ("New Tender", "#EFF6FF", "#1D4ED8"),
+    "tn_public_update": ("Portal Update", "#ECFDF5", "#15803D"),
+    "page_changed": ("Page Changed", "#FFFBEB", "#B45309"),
+    "tn_check_manual": ("Manual Check", "#FFFBEB", "#B45309"),
+    "load_failed": ("Load Failed", "#FEF2F2", "#B91C1C"),
+    "discovery_error": ("Discovery Error", "#FEF2F2", "#B91C1C"),
+}
+
+
+def _clean_alert_text(raw: str, url: str = "") -> str:
+    """Strip HTML tags, entities, and redundant prefixes from alert messages."""
+    text = html.unescape(re.sub(r"<[^>]+>", "", raw or "")).strip()
+    if text.lower().startswith("new tender found:"):
+        text = text[len("new tender found:"):].strip()
+    if not text or (url and text == url) or text.startswith(("http://", "https://")):
+        parsed = urlparse(url or text)
+        tail = parsed.path.rstrip("/").split("/")[-1] if parsed.path else ""
+        return tail or parsed.netloc or "New tender notice"
+    return text
+
+
+def _format_alert_timestamp(ts: str) -> str:
+    """Format an ISO timestamp into a concise human-readable label."""
+    if not ts:
+        return ""
+    try:
+        dt = datetime.fromisoformat(ts)
+        return dt.strftime("%d %b %Y, %I:%M %p")
+    except ValueError:
+        return ts[:16]
+
+
+def _is_pdf_url(url: str) -> bool:
+    """Return True if the URL appears to point directly to a PDF document."""
+    if not url:
+        return False
+    parsed = urlparse(url)
+    path_lower = parsed.path.lower()
+    query_lower = parsed.query.lower()
+    return path_lower.endswith(".pdf") or ".pdf" in query_lower
+
+
+def clean_tender_title(raw: str, url: str = "") -> str:
+    """Strip HTML tags, entities, and redundant prefixes from tender titles/messages."""
+    text = html.unescape(re.sub(r"<[^>]+>", "", raw or "")).strip()
+    if text.lower().startswith("new tender found:"):
+        text = text[len("new tender found:"):].strip()
+    if not text or (url and text == url) or text.startswith(("http://", "https://")):
+        parsed = urlparse(url or text)
+        tail = parsed.path.rstrip("/").split("/")[-1] if parsed.path else ""
+        return tail or parsed.netloc or "New tender notice"
+    return text
+
+
+def tender_links_html(url: str, pdf_url: str = "", site_url: str = "") -> str:
+    """Return clickable Site and PDF Doc links for a tender URL."""
+    url = str(url or "").strip()
+    explicit_site = str(site_url or "").strip()
+    explicit_pdf = str(pdf_url or "").strip()
+    url_is_pdf = _is_pdf_url(url)
+
+    if explicit_site:
+        resolved_site = explicit_site
+    elif url and not url_is_pdf:
+        resolved_site = url
+    elif url:
+        parsed = urlparse(url)
+        resolved_site = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+    else:
+        resolved_site = ""
+
+    resolved_pdf = explicit_pdf or (url if url_is_pdf else "")
+
+    domain_source = resolved_site or resolved_pdf or url
+    domain = urlparse(domain_source).netloc.replace("www.", "") if domain_source else ""
+
+    meta_parts: list[str] = []
+    if domain:
+        meta_parts.append(f"<span>{html.escape(domain)}</span>")
+    if resolved_site:
+        safe_site = html.escape(resolved_site, quote=True)
+        meta_parts.append(
+            f'<a class="tm-alert-link" href="{safe_site}" target="_blank" rel="noopener noreferrer">Site &#8599;</a>'
+        )
+    if resolved_pdf:
+        safe_pdf = html.escape(resolved_pdf, quote=True)
+        meta_parts.append(
+            f'<a class="tm-alert-link" href="{safe_pdf}" target="_blank" rel="noopener noreferrer">PDF Doc &#8599;</a>'
+        )
+
+    if not meta_parts:
+        return ""
+    return f'<div class="tm-alert-meta">{"<span>&middot;</span>".join(meta_parts)}</div>'
+
+
+def alert_card_html(alert: dict[str, Any]) -> str:
+    """Render a clean Stitch-styled alert card with both site and PDF doc links."""
+    atype = str(alert.get("type", "info"))
+    label, bg, fg = ALERT_META.get(atype, ("Notice", "#F4F4F5", "#52525B"))
+    url = str(alert.get("url", "") or "").strip()
+    title = clean_tender_title(str(alert.get("message", "")), url=url)
+    ts_str = _format_alert_timestamp(str(alert.get("timestamp", "")))
+
+    meta_html = tender_links_html(
+        url,
+        pdf_url=str(alert.get("pdf_url", "") or ""),
+        site_url=str(alert.get("site_url", "") or ""),
+    )
+
+    time_html = f'<span class="tm-alert-time">{html.escape(ts_str)}</span>' if ts_str else ""
+
+    return (
+        f'<div class="tm-alert-card" style="border-left-color: {fg};">'
+        f'<div class="tm-alert-top">'
+        f'<div class="tm-alert-main">'
+        f'<span class="tm-badge" style="background-color: {bg}; color: {fg}; border: 1px solid {fg}22;">{html.escape(label)}</span>'
+        f'<span class="tm-alert-title">{html.escape(title)}</span>'
+        f'</div>'
+        f'{time_html}'
+        f'</div>'
+        f'{meta_html}'
+        f'</div>'
+    )
+
+
+def _format_inr(amount: int | float) -> tuple[str, str]:
+    """Format an INR amount with Indian grouping and a Lakh/Crore helper label."""
+    val = int(amount or 0)
+    s = str(abs(val))
+    if len(s) > 3:
+        last3 = s[-3:]
+        rest = s[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        formatted = ",".join(reversed(groups)) + "," + last3
+    else:
+        formatted = s
+    prefix = "-₹" if val < 0 else "₹"
+    main = f"{prefix}{formatted}"
+
+    if val >= 10_000_000:
+        sub = f"{val / 10_000_000:.2f} Crore"
+    elif val >= 100_000:
+        sub = f"{val / 100_000:.2f} Lakh"
+    else:
+        sub = "Annual revenue"
+    return main, sub
+
+
+def company_profile_stats_html(company: dict[str, Any]) -> str:
+    """Render clean, untruncated Company Profile summary cards."""
+    turnover_main, turnover_sub = _format_inr(company.get("turnover", 0) or 0)
+    exp_years = int(company.get("experience_years", 0) or 0)
+    exp_label = f"{exp_years} year" if exp_years == 1 else f"{exp_years} years"
+    sector = str(company.get("business", "") or "Not set").strip().title()
+    state = str(company.get("state", "") or "").strip()
+    sector_sub = f"Operating in {state}" if state else "Primary business domain"
+
+    return (
+        '<div class="tm-profile-grid">'
+        '<div class="tm-profile-stat">'
+        '<div class="tm-profile-label">Annual Turnover</div>'
+        f'<div class="tm-profile-value tm-mono-num">{html.escape(turnover_main)}</div>'
+        f'<div class="tm-profile-sub">{html.escape(turnover_sub)}</div>'
+        '</div>'
+        '<div class="tm-profile-stat">'
+        '<div class="tm-profile-label">Experience</div>'
+        f'<div class="tm-profile-value tm-mono-num">{html.escape(exp_label)}</div>'
+        '<div class="tm-profile-sub">Years in operation</div>'
+        '</div>'
+        '<div class="tm-profile-stat">'
+        '<div class="tm-profile-label">Primary Sector</div>'
+        f'<div class="tm-profile-value">{html.escape(sector)}</div>'
+        f'<div class="tm-profile-sub">{html.escape(sector_sub)}</div>'
+        '</div>'
+        '</div>'
+    )

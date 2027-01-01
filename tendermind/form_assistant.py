@@ -633,6 +633,36 @@ def _deterministic_map(
         if val:
             return {"value": val, "status": "Mapped", "source": "company.json", "source_ref": "company.json → name", "confidence": "High", "attached_doc_id": None, "calculation": None}
 
+    if ftype == "pan" or (re.search(r"\bpan\b", label_low) and "company" not in label_low):
+        val = str(company.get("pan", "")).strip()
+        if val:
+            return {"value": val, "status": "Mapped", "source": "company.json", "source_ref": "company.json → pan", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
+    if ftype == "gstin" or "gstin" in label_low or "gst no" in label_low or "gst number" in label_low:
+        val = str(company.get("gstin", "")).strip()
+        if val:
+            return {"value": val, "status": "Mapped", "source": "company.json", "source_ref": "company.json → gstin", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
+    if "constitution" in label_low or "legal status" in label_low or "type of firm" in label_low:
+        val = str(company.get("business_constitution", "")).strip()
+        if val:
+            return {"value": val, "status": "Mapped", "source": "company.json", "source_ref": "company.json → business_constitution", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
+    if "year of establishment" in label_low or "incorporation year" in label_low:
+        yoe = company.get("year_of_establishment")
+        if yoe and int(yoe) > 0:
+            return {"value": str(int(yoe)), "status": "Mapped", "source": "company.json", "source_ref": "company.json → year_of_establishment", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
+    if "registered address" in label_low or (label_low.strip() == "address" or "office address" in label_low):
+        val = str(company.get("registered_address") or company.get("address") or "").strip()
+        if val:
+            return {"value": val, "status": "Mapped", "source": "company.json", "source_ref": "company.json → registered_address", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
+    if "solvency" in label_low and company.get("solvency_amount"):
+        val = float(company["solvency_amount"])
+        if val > 0:
+            return {"value": f"{val:.0f}" if val.is_integer() else str(val), "status": "Mapped", "source": "company.json", "source_ref": "company.json → solvency_amount", "confidence": "High", "attached_doc_id": None, "calculation": None}
+
     if "turnover" in label_low and "average" not in label_low and company.get("turnover") is not None:
         return {
             "value": str(company["turnover"]),
@@ -1065,6 +1095,9 @@ def save_user_value_to_company_profile(field_label: str, value: str) -> str | No
         return None
     company[target_key] = clean_val
     save_json("company.json", company)
+    from match import re_evaluate_all_results
+
+    re_evaluate_all_results(company)
     return target_key
 
 

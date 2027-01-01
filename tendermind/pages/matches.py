@@ -27,7 +27,7 @@ qualifying: list[tuple[dict[str, Any], dict[str, Any]]] = []
 excluded: list[tuple[dict[str, Any], dict[str, Any]]] = []
 
 for tender in results:
-    summary = score_report(tender.get("report", []))
+    summary = score_report(tender.get("report", []), deadline=tender.get("deadline"))
     if summary["listed"]:
         qualifying.append((tender, summary))
     else:

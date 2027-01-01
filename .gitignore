@@ -18,3 +18,5 @@ tendermind/data/documents.json
 tendermind/data/form_sessions.json
 tendermind/data/tenders.json
 tendermind/data/documents/
+doc req/
+doc req1/

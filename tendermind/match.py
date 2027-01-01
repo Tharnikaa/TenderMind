@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from llm import ask_llm_json
-from storage import load_json
+from storage import load_json, save_json
 
 VALID_STATUSES = ("Satisfied", "Not satisfied", "Missing", "Needs verification", "Check manually")
 
@@ -47,37 +47,103 @@ def _normalize_cert_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+_COMPLIANCE_DOC_ALIASES: list[tuple[tuple[str, ...], str]] = [
+    (("pan", "permanentaccountnumber"), "pan_card"),
+    (("gst", "gstin", "goodsservicetax"), "gst_certificate"),
+    (("epf", "epfo", "providentfund"), "epfo_registration"),
+    (("esi", "esic"), "esic_registration"),
+    (("solvency",), "solvency_certificate"),
+    (("profitloss", "balancesheet", "auditedfinancial", "financialstatement"), "audited_financial_statements_5yr"),
+    (("turnovercertificate", "caturnover"), "ca_turnover_certificate"),
+    (("26as", "form26as"), "form_26as"),
+    (("completioncertificate", "workorder"), "previous_work_orders_completion_certs"),
+    (("contractorregistration", "pwd", "cpwd", "mes"), "govt_contractor_registration_cert"),
+    (("companyregistration", "incorporation", "cin"), "company_registration_certificate"),
+    (("litigation", "debarment", "blacklist"), "litigation_debarment_declaration"),
+]
+
+
+def _check_compliance_and_profile(target: str, company: dict[str, Any]) -> str | None:
+    """Check compliance_documents and structured company fields for a normalized cert name."""
+    comp_docs = company.get("compliance_documents") or {}
+    if isinstance(comp_docs, dict):
+        matched_keys: list[str] = []
+        for keywords, doc_key in _COMPLIANCE_DOC_ALIASES:
+            if any(kw in target for kw in keywords):
+                matched_keys.append(doc_key)
+        if matched_keys and any(bool(comp_docs.get(k)) for k in matched_keys):
+            return "Satisfied"
+
+    if "pan" in target and company.get("pan"):
+        return "Satisfied"
+    if "gst" in target and company.get("gstin"):
+        return "Satisfied"
+    if "solvency" in target and company.get("solvency_amount"):
+        return "Satisfied"
+    if any(kw in target for kw in ("pwd", "cpwd", "contractorregistration")):
+        reg = company.get("govt_contractor_registration") or {}
+        if isinstance(reg, dict) and reg.get("registered"):
+            return "Satisfied"
+
+    prev_projects = company.get("previous_projects") or []
+    if isinstance(prev_projects, list) and prev_projects:
+        if "completion" in target and any(
+            isinstance(p, dict) and p.get("completion_certificate_doc_id") for p in prev_projects
+        ):
+            return "Satisfied"
+        if "performance" in target and any(
+            isinstance(p, dict) and p.get("performance_certificate_doc_id") for p in prev_projects
+        ):
+            return "Satisfied"
+
+    return None
+
+
 def _evaluate_certificate(
     req_val: Any,
     certificates: Any,
     today: date,
+    company: dict[str, Any] | None = None,
 ) -> str:
     target = _normalize_cert_name(str(req_val or ""))
     if not target:
         return "Needs verification"
-    if not certificates or not isinstance(certificates, list):
-        return "Missing"
 
     fallback_status: str | None = None
-    for cert in certificates:
-        if not isinstance(cert, dict):
-            continue
-        name = _normalize_cert_name(str(cert.get("name", "")))
-        if not name:
-            continue
-        if target == name:
-            expires_raw = cert.get("expires")
-            if not expires_raw:
-                fallback_status = fallback_status or "Needs verification"
+    if isinstance(certificates, list):
+        for cert in certificates:
+            if not isinstance(cert, dict):
                 continue
-            try:
-                expires_date = date.fromisoformat(str(expires_raw).strip())
-            except ValueError:
-                fallback_status = fallback_status or "Needs verification"
+            name = _normalize_cert_name(str(cert.get("name", "")))
+            if not name:
                 continue
-            if expires_date >= today:
-                return "Satisfied"
-            fallback_status = "Not satisfied"
+            is_match = (target == name) or (
+                len(target) >= 4 and len(name) >= 4 and (target in name or name in target)
+            )
+            if is_match:
+                expires_raw = cert.get("expires")
+                if not expires_raw:
+                    fallback_status = fallback_status or "Needs verification"
+                    continue
+                try:
+                    expires_date = date.fromisoformat(str(expires_raw).strip())
+                except ValueError:
+                    fallback_status = fallback_status or "Needs verification"
+                    continue
+                if expires_date >= today:
+                    return "Satisfied"
+                fallback_status = "Not satisfied"
+
+    if fallback_status == "Not satisfied":
+        return "Not satisfied"
+
+    if company:
+        compliance_status = _check_compliance_and_profile(target, company)
+        if compliance_status:
+            return compliance_status
+
+    if not certificates and not (company and (company.get("compliance_documents") or company.get("pan") or company.get("gstin"))):
+        return "Missing"
 
     return fallback_status or "Missing"
 
@@ -124,6 +190,7 @@ def evaluate_requirement(
             req.get("value"),
             company.get("certificates"),
             check_date,
+            company=company,
         )
     elif req_type == "similar_work":
         status = _evaluate_similar_work(str(req.get("text", "")), company)
@@ -146,8 +213,54 @@ def match_requirements(
     return [evaluate_requirement(req, company, today=today) for req in requirements]
 
 
-def score_report(report: list[dict[str, Any]]) -> dict[str, Any]:
-    """Calculate match percentage, listing eligibility, and mandatory warnings."""
+def re_evaluate_all_results(
+    company: dict[str, Any] | None = None,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Re-evaluate all analysed tender reports in results.json against the company profile."""
+    results: list[dict[str, Any]] = load_json("results.json", [])
+    if not results:
+        return results
+
+    if company is None:
+        company = load_json("company.json", {})
+
+    updated_results: list[dict[str, Any]] = []
+    changed = False
+    for entry in results:
+        if not isinstance(entry, dict) or not isinstance(entry.get("report"), list):
+            updated_results.append(entry)
+            continue
+        old_report = entry["report"]
+        new_report = match_requirements(old_report, company, today=today)
+        if new_report != old_report:
+            changed = True
+        new_entry = dict(entry)
+        new_entry["report"] = new_report
+        updated_results.append(new_entry)
+
+    if changed:
+        save_json("results.json", updated_results)
+    return updated_results
+
+
+def is_deadline_passed(deadline: str | None, today: date | None = None) -> bool:
+    """Return True if an ISO YYYY-MM-DD deadline is strictly before today."""
+    if not deadline:
+        return False
+    try:
+        deadline_date = date.fromisoformat(str(deadline).strip()[:10])
+    except ValueError:
+        return False
+    return deadline_date < (today or date.today())
+
+
+def score_report(
+    report: list[dict[str, Any]],
+    deadline: str | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Calculate match percentage, listing eligibility, deadline status, and mandatory warnings."""
     scorable = [
         item
         for item in report
@@ -167,7 +280,8 @@ def score_report(report: list[dict[str, Any]]) -> dict[str, Any]:
         and item.get("status") in ("Missing", "Needs verification", "Check manually")
         for item in report
     )
-    listed = (total > 0) and (score >= 85.0) and (not mandatory_failed)
+    deadline_passed = is_deadline_passed(deadline, today=today)
+    listed = (total > 0) and (score >= 85.0) and (not mandatory_failed) and (not deadline_passed)
 
     return {
         "score": score,
@@ -176,4 +290,6 @@ def score_report(report: list[dict[str, Any]]) -> dict[str, Any]:
         "listed": listed,
         "mandatory_failed": mandatory_failed,
         "mandatory_warning": mandatory_warning,
+        "deadline": deadline,
+        "deadline_passed": deadline_passed,
     }

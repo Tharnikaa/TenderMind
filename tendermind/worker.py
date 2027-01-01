@@ -11,8 +11,15 @@ from typing import Any
 import requests
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from discover import discover_tenders
-from storage import append_alert, load_applications, load_json, now_ist_iso, save_json
+from discover import discover_tenders, fetch_tender_source, find_pdf_url_on_page
+from extract import (
+    extract_deadline_from_pdf,
+    extract_requirements,
+    extract_requirements_from_text,
+    extract_tender_deadline,
+)
+from match import match_requirements, score_report
+from storage import append_alert, load_applications, load_json, now_ist_iso, save_json, upsert_result
 
 logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT_SECONDS = 15
@@ -49,20 +56,119 @@ def hash_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def analyze_discovered_tender(
+    url: str,
+    title: str,
+    *,
+    pdf_url: str = "",
+    company: dict[str, Any] | None = None,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+) -> dict[str, Any] | None:
+    """Download PDF or fallback HTML text for a tender, extract requirements, and match."""
+    clean_url = str(url or "").strip()
+    if not clean_url:
+        return None
+
+    existing_results: list[dict[str, Any]] = load_json("results.json", [])
+    if any(r.get("url") == clean_url for r in existing_results if isinstance(r, dict)):
+        return None
+
+    source = fetch_tender_source(clean_url, pdf_url=pdf_url, timeout=timeout)
+    if not source:
+        return None
+
+    try:
+        if source["kind"] == "pdf":
+            reqs = extract_requirements(source["pdf_bytes"])
+            deadline = extract_deadline_from_pdf(source["pdf_bytes"])
+        else:
+            reqs = extract_requirements_from_text(source["text"])
+            deadline = extract_tender_deadline(source["text"])
+    except Exception as exc:
+        logger.warning("Could not extract requirements for %s: %s", clean_url, exc)
+        return None
+
+    if company is None:
+        company = load_json("company.json", {})
+    report = match_requirements(reqs, company)
+    entry = {
+        "url": clean_url,
+        "title": str(title or "").strip() or clean_url,
+        "deadline": deadline,
+        "report": report,
+        "checklist": [],
+        "draft": "",
+        "approved_by": None,
+        "approved_at": None,
+    }
+    upsert_result(entry)
+    return entry
+
+
+def analyze_pending_seen_tenders(
+    max_per_run: int = 5,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+) -> list[dict[str, Any]]:
+    """Analyze previously discovered tenders in seen.json that are not yet in results.json."""
+    seen: dict[str, str] = load_json("seen.json", {})
+    results: list[dict[str, Any]] = load_json("results.json", [])
+    analyzed_urls = {r.get("url") for r in results if isinstance(r, dict)}
+    alerts: list[dict[str, Any]] = load_json("alerts.json", [])
+    pdf_by_url = {
+        str(a.get("url", "")): str(a.get("pdf_url", "") or "")
+        for a in alerts
+        if isinstance(a, dict) and a.get("url")
+    }
+    company = load_json("company.json", {})
+
+    analyzed_entries: list[dict[str, Any]] = []
+    for url, title in seen.items():
+        if len(analyzed_entries) >= max_per_run:
+            break
+        if not url or url in analyzed_urls:
+            continue
+        entry = analyze_discovered_tender(
+            url,
+            title,
+            pdf_url=pdf_by_url.get(url, ""),
+            company=company,
+            timeout=timeout,
+        )
+        if entry is not None:
+            analyzed_entries.append(entry)
+    return analyzed_entries
+
+
 def run_discovery_job() -> list[dict[str, str]]:
-    """Run tender discovery and raise alerts for newly found links."""
+    """Run tender discovery, auto-analyze fetched tenders, and raise alerts for new links."""
     try:
         new_tenders = discover_tenders()
     except Exception as exc:
         append_alert("", "discovery_error", f"Discovery failed: {exc}")
         return []
 
+    company = load_json("company.json", {})
     for item in new_tenders:
+        pdf_url = find_pdf_url_on_page(item["url"])
+        analyzed = analyze_discovered_tender(
+            item["url"],
+            item["title"],
+            pdf_url=pdf_url,
+            company=company,
+        )
+        if analyzed is not None:
+            summary = score_report(analyzed.get("report", []))
+            msg = f"New tender found ({summary['score']}% match): {item['title']}"
+        else:
+            msg = f"New tender found: {item['title']}"
         append_alert(
             item["url"],
             "new_tender",
-            f"New tender found: {item['title']}",
+            msg,
+            pdf_url=pdf_url,
         )
+
+    analyze_pending_seen_tenders()
     return new_tenders
 
 

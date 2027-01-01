@@ -1,21 +1,187 @@
 {
-  "name": "Sample Technology Pvt Ltd",
-  "business": "software development",
+  "name": "Kaveri Structural & Civil Works Pvt",
+  "business_constitution": "Private Limited",
+  "year_of_establishment": 2015,
+  "pan": "AADCK4821M",
+  "gstin": "33AADCK4821M1Z4",
+  "cin": "U45200TN2015PTC102914",
+  "registered_address": "Plot No. 18, SIDCO Industrial Estate, Thirumazhisai, Chennai, Tamil Nadu - 600124",
+  "address": "Plot No. 18, SIDCO Industrial Estate, Thirumazhisai, Chennai, Tamil Nadu - 600124",
+  "business_category": [
+    "Civil & Infrastructure Works",
+    "Electrical & Mechanical"
+  ],
+  "business": "Civil & Infrastructure Works, Electrical & Mechanical",
+  "govt_contractor_registration": {
+    "registered": true,
+    "details": "Class II Civil Contractor, Tamil Nadu PWD & CPWD Enlisted, Reg No. TN-PWD-C2-2021-4418, Valid up to 2028-03-31"
+  },
   "state": "Tamil Nadu",
-  "turnover": 8000000,
-  "experience_years": 4,
+  "city": "Chennai",
+  "email": "bids@kavericivil.example.in",
+  "phone": "+91-44-26814500",
+  "turnover_2023_24": 4200000.0,
+  "turnover_2024_25": 5400000.0,
+  "turnover_2025_26": 6800000.0,
+  "pat_last_5_years": {
+    "FY 2021-22": 210000.0,
+    "FY 2022-23": 295000.0,
+    "FY 2023-24": 380000.0,
+    "FY 2024-25": 490000.0,
+    "FY 2025-26": 640000.0
+  },
+  "solvency_amount": 2500000.0,
+  "max_annual_turnover_works_7yr": 6800000.0,
+  "existing_project_commitments": 1200000.0,
+  "technical_capability": {
+    "total_technical_personnel": 24,
+    "qualified_engineers": 6,
+    "skilled_workforce": 18,
+    "available_machinery_equipment": "Arc & MIG welding sets (4 nos), Portable drilling machines (6 nos), Bar cutting & bending machines (2 nos), Steel scaffolding & MS tubular staging (450 sq.m), Concrete mixer (1 no), Aluminium extension ladders & safety harnesses (15 sets).",
+    "quality_safety_certifications": "ISO 9001:2015 (Quality Management, valid till 2027-09-30), ISO 45001:2018 (Occupational Health & Safety, valid till 2027-09-30)."
+  },
   "certificates": [
     {
-      "name": "ISO 9001",
-      "expires": "2027-06-30"
+      "name": "ISO 9001:2015",
+      "expires": "2027-09-30"
+    },
+    {
+      "name": "ISO 45001:2018",
+      "expires": "2027-09-30"
+    },
+    {
+      "name": "PWD Class II Civil Contractor",
+      "expires": "2028-03-31"
     }
   ],
-  "past_projects": [
-    "Developed e-governance web portal for state department (2023)",
-    "Built cloud-based document management system for municipal corporation (2024)"
+  "previous_projects": [
+    {
+      "id": "d5d04b3a-02ac-43d4-ae31-012526e47a12",
+      "project_name": "Providing and Fixing Structural Steel & Polycarbonate Walkway Roofing at Anna University Campus",
+      "client_name": "Public Works Department (PWD), Buildings Division, Chennai",
+      "project_category": "Civil Works",
+      "contract_value": 1640000.0,
+      "completion_date": "2024-08-20",
+      "project_status": "Completed",
+      "completion_certificate_doc_id": "dfa9bb6c-b211-4d82-ac1e-adfe1d4887e7",
+      "completion_certificate_name": "Project_1_Completion_Certificate.pdf",
+      "performance_certificate_doc_id": "d4d6c14b-8d42-4caa-8657-4f3980b9dcdc",
+      "performance_certificate_name": "Project_1_Performance_Certificate.pdf"
+    },
+    {
+      "id": "70575845-dfab-4d58-9d55-3521e7c6cc68",
+      "project_name": "Construction of Covered Pathway & Tubular Steel Truss Shed at Government Hospital, Chengalpattu",
+      "client_name": "Tamil Nadu Medical Services Corporation / State PWD",
+      "project_category": "Civil Works",
+      "contract_value": 1320000.0,
+      "completion_date": "2025-05-10",
+      "project_status": "Handed Over",
+      "completion_certificate_doc_id": "77cbdf5f-d797-4ec6-a88f-db2526319b5c",
+      "completion_certificate_name": "Project_2_Completion_Certificate.pdf",
+      "performance_certificate_doc_id": "8ca35090-f0d9-40b9-b50b-9e9b935b7bf1",
+      "performance_certificate_name": "Project_2_Performance_Certificate.pdf"
+    }
   ],
-  "city": "",
-  "address": "",
-  "email": "",
-  "phone": ""
+  "current_projects": [
+    {
+      "id": "23b76633-e408-4619-99f2-8448cad63465",
+      "project_name": "Renovation of Administrative Block Canopy & Roofing at SIPCOT Irungattukottai",
+      "client_name": "SIPCOT Industrial Estate",
+      "contract_value": 2400000.0,
+      "remaining_work_value": 1200000.0,
+      "expected_completion_date": "2027-04-30"
+    }
+  ],
+  "compliance_documents": {
+    "company_registration_certificate": {
+      "doc_id": "dbde13f5-d31b-4a06-9f28-05fe602b19e4",
+      "label": "Company registration certificate",
+      "file_name": "01_Company_Registration_Certificate.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\dbde13f5_01_Company_Registration_Certificate.pdf",
+      "uploaded_at": "2027-01-01T12:37:03.849133+05:30"
+    },
+    "pan_card": {
+      "doc_id": "acea8ab4-2cbc-4b64-8854-27151becbf8f",
+      "label": "PAN card",
+      "file_name": "02_PAN_Card.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\acea8ab4_02_PAN_Card.pdf",
+      "uploaded_at": "2027-01-01T12:37:03.888050+05:30"
+    },
+    "gst_certificate": {
+      "doc_id": "dd6499f3-e81a-48c6-9af8-c1b269512ea7",
+      "label": "GST certificate",
+      "file_name": "03_GST_Certificate.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\dd6499f3_03_GST_Certificate.pdf",
+      "uploaded_at": "2027-01-01T12:37:03.931881+05:30"
+    },
+    "govt_contractor_registration_cert": {
+      "doc_id": "a49eeb24-7af7-4886-9031-3b853f258b76",
+      "label": "Government contractor registration (if applicable)",
+      "file_name": "04_Government_Contractor_Registration.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\a49eeb24_04_Government_Contractor_Registration.pdf",
+      "uploaded_at": "2027-01-01T12:37:03.967988+05:30"
+    },
+    "audited_financial_statements_5yr": {
+      "doc_id": "b69b12e0-5938-417d-a8b7-325d246c4b1e",
+      "label": "Last 5 years' audited financial statements",
+      "file_name": "05_Audited_Financial_Statements_5_Years.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\b69b12e0_05_Audited_Financial_Statements_5_Years.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.007630+05:30"
+    },
+    "ca_turnover_certificate": {
+      "doc_id": "fdf30eac-5c33-4223-af4b-1ef45a7bba80",
+      "label": "CA-certified turnover certificate",
+      "file_name": "06_CA_Certified_Turnover_Certificate.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\fdf30eac_06_CA_Certified_Turnover_Certificate.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.051844+05:30"
+    },
+    "solvency_certificate": {
+      "doc_id": "e405f966-545b-4384-a65e-e852a4bf1dd3",
+      "label": "Solvency certificate",
+      "file_name": "07_Solvency_Certificate.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\e405f966_07_Solvency_Certificate.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.092992+05:30"
+    },
+    "form_26as": {
+      "doc_id": "df5377c9-dbb7-4869-bbe3-bc97aee032b3",
+      "label": "Form 26AS",
+      "file_name": "08_Form_26AS.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\df5377c9_08_Form_26AS.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.144823+05:30"
+    },
+    "epfo_registration": {
+      "doc_id": "c4f78197-3f62-4f56-beb3-b7581e6659c1",
+      "label": "EPFO registration",
+      "file_name": "09_EPFO_Registration.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\c4f78197_09_EPFO_Registration.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.187118+05:30"
+    },
+    "esic_registration": {
+      "doc_id": "ef34de75-01c8-47e7-a88b-6808fdc73ce8",
+      "label": "ESIC registration",
+      "file_name": "10_ESIC_Registration.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\ef34de75_10_ESIC_Registration.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.232603+05:30"
+    },
+    "previous_work_orders_completion_certs": {
+      "doc_id": "7fccc70b-5ce5-4b26-9d3b-d6d61c737ab9",
+      "label": "Previous project work orders and completion certificates",
+      "file_name": "11_Previous_Work_Orders_And_Completion_Certificates.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\7fccc70b_11_Previous_Work_Orders_And_Completion_Certificates.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.273332+05:30"
+    },
+    "litigation_debarment_declaration": {
+      "doc_id": "f4cd7d49-fb97-4b1a-a70a-e69491ff9d69",
+      "label": "Litigation / debarment declaration",
+      "file_name": "12_Litigation_Debarment_Declaration.pdf",
+      "file_path": "F:\\Tender AI Agent\\tendermind\\data\\documents\\f4cd7d49_12_Litigation_Debarment_Declaration.pdf",
+      "uploaded_at": "2027-01-01T12:37:04.314662+05:30"
+    }
+  },
+  "experience_years": 12,
+  "turnover": 6800000,
+  "past_projects": [
+    "Providing and Fixing Structural Steel & Polycarbonate Walkway Roofing at Anna University Campus · Client: Public Works Department (PWD), Buildings Division, Chennai · Value: ₹1,640,000 · Completed: 2024-08-20 · Completed",
+    "Construction of Covered Pathway & Tubular Steel Truss Shed at Government Hospital, Chengalpattu · Client: Tamil Nadu Medical Services Corporation / State PWD · Value: ₹1,320,000 · Completed: 2025-05-10 · Handed Over"
+  ]
 }
