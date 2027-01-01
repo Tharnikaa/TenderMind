@@ -4,7 +4,7 @@ cd /opt/render/project/src/tendermind
 
 echo "Starting TenderMind background worker..."
 
-python worker.py &
+python -u worker.py &
 WORKER_PID=$!
 
 echo "Starting TenderMind Streamlit application..."
