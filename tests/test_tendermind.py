@@ -43,11 +43,18 @@ def test_score_6_of_6_listed_100() -> None:
 
 
 def test_score_5_of_6_not_listed() -> None:
-    report = [{"status": "Satisfied", "mandatory": False} for _ in range(5)]
-    report.append({"status": "Not satisfied", "mandatory": False})
+    report = [{"status": "Satisfied", "mandatory": False} for _ in range(4)]
+    report.extend([{"status": "Not satisfied", "mandatory": False} for _ in range(2)])
     summary = match.score_report(report)
-    assert summary["score"] == 83.3
+    assert summary["score"] == 66.7
     assert summary["listed"] is False
+
+    # Exactly 75.0% (3 of 4) qualifies when no mandatory requirements fail
+    report_75 = [{"status": "Satisfied", "mandatory": False} for _ in range(3)]
+    report_75.append({"status": "Not satisfied", "mandatory": False})
+    summary_75 = match.score_report(report_75)
+    assert summary_75["score"] == 75.0
+    assert summary_75["listed"] is True
 
 
 def test_score_9_of_10_mandatory_failed_not_listed() -> None:
@@ -152,11 +159,14 @@ def test_extract_clause_verification_on_pdf() -> None:
     ]
 
     with patch.object(extract, "ask_llm_json", return_value=mock_llm_output):
-        reqs = extract.extract_requirements(pdf_bytes)
+        result = extract.extract_requirements_with_stats(pdf_bytes)
 
-    assert len(reqs) == 2
-    assert reqs[0]["verified"] is True
-    assert reqs[1]["verified"] is False
+    assert len(result["requirements"]) == 1
+    assert result["requirements"][0]["verified"] is True
+    assert result["requirements"][0]["requirement_id"] == "REQ-001"
+    assert len(result["rejected"]) == 1
+    assert result["rejected"][0]["verified"] is False
+    assert result["rejected"][0]["validation_status"] == "rejected"
 
 
 def test_worker_page_change_and_offline_resilience(

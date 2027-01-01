@@ -9,6 +9,8 @@ from typing import Any
 from llm import ask_llm_json
 from storage import load_json, save_json
 
+QUALIFYING_SCORE_THRESHOLD = 75.0
+
 VALID_STATUSES = ("Satisfied", "Not satisfied", "Missing", "Needs verification", "Check manually")
 
 SIMILAR_WORK_PROMPT = """You are checking whether a company satisfies a tender's similar-work requirement.
@@ -149,11 +151,31 @@ def _evaluate_certificate(
 
 
 def _evaluate_similar_work(clause: str, company: dict[str, Any]) -> str:
-    projects = company.get("past_projects")
-    if not projects:
+    prev_projects = company.get("previous_projects")
+    past_projects = company.get("past_projects")
+    if not prev_projects and not past_projects:
         return "Missing"
 
-    projects_text = "\n".join(f"- {p}" for p in projects)
+    lines: list[str] = []
+    if isinstance(prev_projects, list) and prev_projects:
+        for p in prev_projects:
+            if not isinstance(p, dict):
+                continue
+            certs = []
+            if p.get("completion_certificate_name") or p.get("completion_certificate_doc_id"):
+                certs.append(f"Completion Certificate: {p.get('completion_certificate_name') or 'On file'}")
+            if p.get("performance_certificate_name") or p.get("performance_certificate_doc_id"):
+                certs.append(f"Performance Certificate: {p.get('performance_certificate_name') or 'On file'}")
+            cert_str = f" · {'; '.join(certs)}" if certs else ""
+            lines.append(
+                f"- {p.get('project_name', 'Project')} · Client: {p.get('client_name', 'N/A')} "
+                f"· Value: INR {p.get('contract_value', 'N/A')} · Completed: {p.get('completion_date', 'N/A')} "
+                f"· Status: {p.get('project_status', 'N/A')}{cert_str}"
+            )
+    else:
+        lines = [f"- {p}" for p in (past_projects or [])]
+
+    projects_text = "\n".join(lines)
     prompt = SIMILAR_WORK_PROMPT.format(
         clause=clause,
         business=company.get("business", "Not specified"),
@@ -178,21 +200,28 @@ def evaluate_requirement(
     """Evaluate a single requirement against the company profile."""
     check_date = today or date.today()
     req_type = str(req.get("type", "other")).strip().lower()
+    category = str(req.get("category", "")).strip().lower()
+    subcategory = str(req.get("subcategory", "")).strip().lower()
 
-    if req.get("verified") is False:
+    if req.get("verified") is False or req.get("validation_status") == "needs_review":
         status = "Check manually" if req_type == "other" else "Needs verification"
-    elif req_type == "turnover":
+    elif req_type == "turnover" or (category == "financial" and "turnover" in subcategory):
         status = _evaluate_numeric(company.get("turnover"), req.get("value"))
-    elif req_type == "experience":
+    elif category == "financial" and "solvency" in subcategory and isinstance(req.get("value"), (int, float)):
+        status = _evaluate_numeric(company.get("solvency_amount"), req.get("value"))
+    elif req_type == "experience" or (
+        category == "experience" and (req.get("unit") == "years" or subcategory in ("years_of_experience", "completion_experience")) and isinstance(req.get("value"), (int, float))
+    ):
         status = _evaluate_numeric(company.get("experience_years"), req.get("value"))
-    elif req_type == "certificate":
+    elif req_type == "certificate" or category == "registration" or subcategory == "technical_certifications":
+        cert_target = req.get("value") or req.get("condition")
         status = _evaluate_certificate(
-            req.get("value"),
+            cert_target,
             company.get("certificates"),
             check_date,
             company=company,
         )
-    elif req_type == "similar_work":
+    elif req_type == "similar_work" or (category == "experience" and subcategory in ("similar_work", "previous_projects")):
         status = _evaluate_similar_work(str(req.get("text", "")), company)
     else:
         status = "Check manually"
@@ -281,7 +310,12 @@ def score_report(
         for item in report
     )
     deadline_passed = is_deadline_passed(deadline, today=today)
-    listed = (total > 0) and (score >= 85.0) and (not mandatory_failed) and (not deadline_passed)
+    listed = (
+        (total > 0)
+        and (score >= QUALIFYING_SCORE_THRESHOLD)
+        and (not mandatory_failed)
+        and (not deadline_passed)
+    )
 
     return {
         "score": score,

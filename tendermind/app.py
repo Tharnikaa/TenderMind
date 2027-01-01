@@ -29,7 +29,7 @@ from company_profile import (
     save_profile_pdf_to_vault,
 )
 from draft import generate_draft_and_checklist
-from extract import extract_deadline_from_pdf, extract_requirements
+from extract import extract_deadline_from_pdf, extract_requirements_with_stats
 from form_assistant import (
     FORM_SECTIONS,
     analyze_application_form,
@@ -102,7 +102,7 @@ def _render_dashboard(
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Discovered", len(seen))
     c2.metric("Analysed", len(results))
-    c3.metric("Qualifying (≥85%)", qualifying_count)
+    c3.metric("Qualifying (≥75%)", qualifying_count)
     c4.metric("Chosen / Watched", len(watchlist))
     c5.metric("Tracked Apps", applications_count)
 
@@ -194,7 +194,8 @@ def _render_tenders(
                 try:
                     with st.spinner("Extracting requirements and matching against company profile..."):
                         pdf_bytes = uploaded_pdf.read()
-                        reqs = extract_requirements(pdf_bytes)
+                        extraction = extract_requirements_with_stats(pdf_bytes)
+                        reqs = extraction["requirements"]
                         deadline = extract_deadline_from_pdf(pdf_bytes)
                         report = match_requirements(reqs, company)
                         entry = {
@@ -202,13 +203,19 @@ def _render_tenders(
                             "title": tender_title.strip() or tender_url.strip(),
                             "deadline": deadline,
                             "report": report,
+                            "extraction_stats": extraction["stats"],
+                            "rejected_requirements": extraction["rejected"],
                             "checklist": [],
                             "draft": "",
                             "approved_by": None,
                             "approved_at": None,
                         }
                         results = upsert_result(entry)
-                    st.success(f"Extracted and evaluated {len(report)} requirements. View details in Eligibility Report.")
+                    st.success(
+                        f"Extracted {extraction['stats']['total_unique_requirements']} unique requirements "
+                        f"({extraction['stats']['duplicates_merged']} duplicates merged, "
+                        f"{extraction['stats']['needs_review']} needing review). View details in Eligibility Report."
+                    )
                 except Exception as exc:
                     st.error(f"Could not process PDF: {exc}")
 
@@ -279,7 +286,16 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
     c1, c2, c3 = st.columns(3)
     c1.metric("Match Score", f"{summary['score']}%")
     c2.metric("Satisfied", f"{summary['satisfied']} / {summary['total']}")
-    c3.metric("Listing Status", "Listed (≥85%)" if summary["listed"] else "Not listed")
+    c3.metric("Listing Status", "Listed (≥75%)" if summary["listed"] else "Not listed")
+
+    ext_stats = tender.get("extraction_stats") or {}
+    if ext_stats:
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Unique Requirements", ext_stats.get("total_unique_requirements", len(report)))
+        verified_count = sum(1 for r in report if r.get("validation_status") == "verified" or r.get("verified"))
+        s2.metric("Verified", verified_count)
+        s3.metric("Needs Review", ext_stats.get("needs_review", 0))
+        s4.metric("Rejected Candidates", ext_stats.get("rejected_candidates", 0))
 
     if summary["deadline_passed"]:
         deadline_badge = status_badge_html("Not satisfied").replace(
@@ -313,9 +329,9 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
         else:
             dl_badge = status_badge_html("Needs verification").replace("Needs verification", "Deadline not detected")
         score_badge = (
-            status_badge_html("Satisfied").replace("Satisfied", f"{summary['score']}% (≥85%)")
-            if summary["score"] >= 85.0
-            else status_badge_html("Not satisfied").replace("Not satisfied", f"{summary['score']}% (<85%)")
+            status_badge_html("Satisfied").replace("Satisfied", f"{summary['score']}% (≥75%)")
+            if summary["score"] >= 75.0
+            else status_badge_html("Not satisfied").replace("Not satisfied", f"{summary['score']}% (<75%)")
         )
         mand_badge = (
             status_badge_html("Not satisfied").replace("Not satisfied", "Failed")
@@ -329,7 +345,7 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
         st.markdown(
             f'<div style="display:flex; flex-direction:column; gap:0.45rem;">'
             f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Submission Deadline</span>{dl_badge}</div>'
-            f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Eligibility Score Threshold (≥85%)</span>{score_badge}</div>'
+            f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Eligibility Score Threshold (≥75%)</span>{score_badge}</div>'
             f'<div style="display:flex; justify-content:space-between; align-items:center;"><span>Mandatory Requirements</span>{mand_badge}</div>'
             f'</div>',
             unsafe_allow_html=True,
@@ -339,26 +355,53 @@ def _render_eligibility_report(results: list[dict[str, Any]]) -> None:
     for idx, req in enumerate(report, start=1):
         status = req.get("status", "Needs verification")
         verified = req.get("verified", False)
-        verified_label = "Verified on page" if verified else "Unverified clause"
+        val_status = req.get("validation_status") or ("verified" if verified else "needs_review")
+        verified_label = (
+            "Verified on page"
+            if val_status == "verified"
+            else ("Needs review" if val_status == "needs_review" else "Rejected")
+        )
         mandatory_label = "Mandatory" if req.get("mandatory") else "Optional"
-        req_type = str(req.get("type", "other")).replace("_", " ").title()
-        page_num = req.get("page", "?")
+        req_id = req.get("requirement_id") or f"#{idx}"
+        category = str(req.get("category") or req.get("type") or "other").replace("_", " ").title()
+        subcategory = str(req.get("subcategory") or "").replace("_", " ").title()
+        cat_label = f"{category} / {subcategory}" if subcategory and subcategory.lower() != category.lower() else category
+        pages_list = req.get("pages") or ([req.get("page")] if req.get("page") else ["?"])
+        pages_str = ", ".join(str(p) for p in pages_list)
 
         with st.container(border=True):
             st.markdown(
                 f"""
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
                     <div style="font-weight:600; color:#14213D;">
-                        #{idx} · {html.escape(req_type)}
-                        <span class="tm-mono" style="color:#45464D; font-weight:500; margin-left:0.5rem;">Page {html.escape(str(page_num))} · {mandatory_label}</span>
+                        {html.escape(str(req_id))} · {html.escape(cat_label)}
+                        <span class="tm-mono" style="color:#45464D; font-weight:500; margin-left:0.5rem;">Pages {html.escape(pages_str)} · {mandatory_label}</span>
                     </div>
                     <div>{status_badge_html(status)}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
+            if req.get("condition"):
+                st.markdown(f"**Condition:** {req['condition']}")
             st.markdown(f"**Exact tender clause:** {req.get('text', '')}")
-            st.caption(f"Extracted value: {req.get('value')} · Clause check: {verified_label}")
+            val_parts = [p for p in (req.get("operator"), req.get("value"), req.get("currency"), req.get("unit")) if p is not None and p != ""]
+            val_summary = " ".join(str(p) for p in val_parts) if val_parts else "None"
+            period_str = f" · Period: {req['period']}" if req.get("period") else ""
+            st.caption(f"Extracted condition: {val_summary}{period_str} · Verification: {verified_label}")
+            if req.get("evidence_required"):
+                st.caption(f"Evidence required: {', '.join(str(e) for e in req['evidence_required'])}")
+            refs = req.get("source_references") or []
+            if len(refs) > 1:
+                with st.expander(f"All {len(refs)} source references"):
+                    for ref in refs:
+                        st.markdown(f"- **Page {ref.get('page', '?')}:** {ref.get('text', '')}")
+
+    rejected_reqs = tender.get("rejected_requirements") or []
+    if rejected_reqs:
+        with st.expander(f"Rejected Extraction Candidates ({len(rejected_reqs)})"):
+            for rej in rejected_reqs:
+                st.markdown(f"- **Page {rej.get('page', '?')}:** {rej.get('text', '')} — *{'; '.join(rej.get('validation_notes', []))}*")
 
 
 def _render_proposal_approval(

@@ -1,4 +1,4 @@
-"""Matching Tenders page: lists qualifying tenders (>=85%, no mandatory failures) and saves watchlist."""
+"""Matching Tenders page: lists qualifying tenders (>=75%, no mandatory failures) and saves watchlist."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ if clicked is not None and clicked != "Matches":
 
 render_page_header(
     "Matches",
-    "Tenders scoring 85% or higher with zero failed mandatory requirements.",
+    "Tenders scoring 75% or higher with zero failed mandatory requirements.",
     right_badge=f"{len(qualifying)} qualifying",
 )
 
@@ -52,7 +52,7 @@ else:
     if not qualifying:
         with st.container(border=True):
             st.markdown('<div class="tm-section-title">No qualifying matches yet</div>', unsafe_allow_html=True)
-            st.write("No tenders currently meet the ≥85% threshold with zero failed mandatory requirements.")
+            st.write("No tenders currently meet the ≥75% threshold with zero failed mandatory requirements.")
     else:
         for idx, (tender, summary) in enumerate(qualifying):
             url = tender.get("url", "")
@@ -102,8 +102,8 @@ else:
         with st.expander(f"Excluded / Not Listed Tenders ({len(excluded)})"):
             for tender, summary in excluded:
                 reasons = []
-                if summary["score"] < 85.0:
-                    reasons.append(f"Score {summary['score']}% < 85%")
+                if summary["score"] < 75.0:
+                    reasons.append(f"Score {summary['score']}% < 75%")
                 if summary["mandatory_failed"]:
                     reasons.append("Mandatory requirement Not satisfied")
                 st.write(f"- **{tender.get('title', tender.get('url'))}**: {', '.join(reasons)}")

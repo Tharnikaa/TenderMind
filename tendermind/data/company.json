@@ -75,7 +75,7 @@
       "project_category": "Civil Works",
       "contract_value": 1320000.0,
       "completion_date": "2025-05-10",
-      "project_status": "Handed Over",
+      "project_status": "Completed",
       "completion_certificate_doc_id": "77cbdf5f-d797-4ec6-a88f-db2526319b5c",
       "completion_certificate_name": "Project_2_Completion_Certificate.pdf",
       "performance_certificate_doc_id": "8ca35090-f0d9-40b9-b50b-9e9b935b7bf1",
@@ -182,6 +182,6 @@
   "turnover": 6800000,
   "past_projects": [
     "Providing and Fixing Structural Steel & Polycarbonate Walkway Roofing at Anna University Campus · Client: Public Works Department (PWD), Buildings Division, Chennai · Value: ₹1,640,000 · Completed: 2024-08-20 · Completed",
-    "Construction of Covered Pathway & Tubular Steel Truss Shed at Government Hospital, Chengalpattu · Client: Tamil Nadu Medical Services Corporation / State PWD · Value: ₹1,320,000 · Completed: 2025-05-10 · Handed Over"
+    "Construction of Covered Pathway & Tubular Steel Truss Shed at Government Hospital, Chengalpattu · Client: Tamil Nadu Medical Services Corporation / State PWD · Value: ₹1,320,000 · Completed: 2025-05-10 · Completed"
   ]
 }

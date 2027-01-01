@@ -14,8 +14,8 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from discover import discover_tenders, fetch_tender_source, find_pdf_url_on_page
 from extract import (
     extract_deadline_from_pdf,
-    extract_requirements,
-    extract_requirements_from_text,
+    extract_requirements_from_text_with_stats,
+    extract_requirements_with_stats,
     extract_tender_deadline,
 )
 from match import match_requirements, score_report
@@ -79,15 +79,16 @@ def analyze_discovered_tender(
 
     try:
         if source["kind"] == "pdf":
-            reqs = extract_requirements(source["pdf_bytes"])
+            extraction = extract_requirements_with_stats(source["pdf_bytes"])
             deadline = extract_deadline_from_pdf(source["pdf_bytes"])
         else:
-            reqs = extract_requirements_from_text(source["text"])
+            extraction = extract_requirements_from_text_with_stats(source["text"])
             deadline = extract_tender_deadline(source["text"])
     except Exception as exc:
         logger.warning("Could not extract requirements for %s: %s", clean_url, exc)
         return None
 
+    reqs = extraction["requirements"]
     if company is None:
         company = load_json("company.json", {})
     report = match_requirements(reqs, company)
@@ -96,6 +97,8 @@ def analyze_discovered_tender(
         "title": str(title or "").strip() or clean_url,
         "deadline": deadline,
         "report": report,
+        "extraction_stats": extraction["stats"],
+        "rejected_requirements": extraction["rejected"],
         "checklist": [],
         "draft": "",
         "approved_by": None,

@@ -1,4 +1,4 @@
-"""PDF requirement extraction using PyMuPDF and Gemini with clause verification."""
+"""PDF reading, section-aware chunking, and LLM candidate extraction pipeline."""
 
 from __future__ import annotations
 
@@ -9,26 +9,51 @@ from typing import Any
 
 import pymupdf
 
+from deduplicate import deduplicate_requirements, deduplicate_requirements_with_stats
 from llm import ask_llm_json
+from validate import normalize_for_match, validate_requirements, verify_clause_on_page
 
+VALID_CATEGORIES = {
+    "financial",
+    "experience",
+    "registration",
+    "technical",
+    "legal",
+    "submission",
+    "other",
+}
 VALID_TYPES = {"turnover", "experience", "certificate", "similar_work", "other"}
+VALID_OPERATORS = {">=", "<=", "=", ">", "<", "exists", "not_exists"}
+
+_SECTION_HEADING_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+[A-Z][A-Za-z0-9\s,&/\-]{3,}|"
+    r"(?:SECTION|CHAPTER|PART|ANNEXURE|APPENDIX|SCHEDULE)\s+[A-Z0-9IVX]+|"
+    r"[A-Z][A-Z\s,&/\-]{6,})$"
+)
 
 EXTRACTION_PROMPT = """You are extracting eligibility and qualification requirements from an Indian government tender document.
-Read the pages below (marked with [Page N]) and return a JSON array of requirement objects.
+Read the pages below (marked with [Page N]) and return a JSON array of distinct requirement objects.
 
-Extract only unique criteria from these pages; do not repeat identical or checklist criteria that restate an eligibility clause already present on these pages.
-Always extract concrete "value" fields whenever stated or implied (turnover amount in INR, experience in years, canonical certificate name).
+Rules:
+1. Extract ONLY actual eligibility, qualification, statutory, technical, financial, legal, and submission requirements.
+2. Ignore general instructions, BOQ item rates/quantities, table of contents, and unrelated tender boilerplate.
+3. Preserve the EXACT original clause wording in "text". Do NOT paraphrase or invent words.
+4. Do NOT invent or infer missing monetary values, years, periods, or evidence documents; use null or [] when not explicitly stated.
+5. Avoid repeating identical clauses already stated on the same pages.
 
 Each object MUST have these exact keys:
-- "type": one of "turnover", "experience", "certificate", "similar_work", "other"
-- "text": the exact verbatim clause copied from the tender text
+- "category": one of "financial", "experience", "registration", "technical", "legal", "submission", "other"
+- "subcategory": concise snake_case label (e.g., "annual_turnover", "net_profit", "solvency", "bidding_capacity", "similar_work", "previous_projects", "completion_experience", "gst", "pan", "government_contractor_registration", "qualified_engineers", "technical_personnel", "equipment", "technical_certifications", "blacklisting", "litigation", "statutory_compliance", "emd", "bid_validity", "required_declarations", "submission_conditions", or another accurate snake_case subcategory)
+- "condition": short human-readable summary of the requirement
+- "text": exact verbatim clause copied from the tender text
+- "operator": one of ">=", "<=", "=", ">", "<", "exists", "not_exists", or null
+- "value": numeric value (integer INR for money: Lakhs = 100000, Crores = 10000000; integer for years/counts), certificate/document name string, or null if not stated
+- "currency": "INR" if monetary, else null
+- "unit": "rupees", "years", "percent", "count", etc., or null
+- "period": financial year range or duration string if explicitly stated (e.g. "FY 2023-24 to FY 2025-26", "last 5 years"), else null
+- "mandatory": boolean (true if mandatory/must/shall, false if optional/desirable, null if unclear)
+- "evidence_required": JSON array of supporting documents explicitly requested in the clause (or [])
 - "page": integer page number from the [Page N] marker where the clause appears
-- "mandatory": boolean (true if required/essential/mandatory, false if optional/desirable)
-- "value":
-  - for "turnover": integer amount in INR (convert Lakhs = 100000, Crores = 10000000; null if unclear)
-  - for "experience": integer number of years (null if unclear)
-  - for "certificate": certificate name string (e.g. "ISO 9001"; null if unclear)
-  - for "similar_work" or "other": null
 
 Return ONLY a JSON array. If a chunk has no eligibility requirements, return [].
 
@@ -37,108 +62,51 @@ Tender pages:
 """
 
 
-def _normalize_cert_name(name: Any) -> str:
-    """Normalize certificate name by stripping punctuation and noise words."""
-    cleaned = re.sub(r"[^a-z0-9]+", " ", str(name).lower()).strip()
-    stop_words = {"certificate", "certification", "number", "no", "card", "copy", "registration", "reg", "details"}
-    tokens = [t for t in cleaned.split() if t not in stop_words]
-    return " ".join(tokens) if tokens else cleaned
+def _infer_legacy_type(
+    category: str,
+    subcategory: str,
+    condition: str,
+    text: str,
+    raw_type: Any = None,
+) -> str:
+    """Map new category/subcategory to legacy 5-type taxonomy for backward compatibility."""
+    if raw_type and str(raw_type).strip().lower() in VALID_TYPES:
+        return str(raw_type).strip().lower()
+
+    sub = subcategory.lower()
+    combined = f"{sub} {condition.lower()} {text.lower()}"
+
+    if category == "financial":
+        if "turnover" in combined:
+            return "turnover"
+        if "solvency" in combined:
+            return "certificate"
+        return "other"
+    if category == "experience":
+        if "similar" in combined or "completed" in combined and "work" in combined:
+            return "similar_work"
+        if "year" in combined or "experience" in sub:
+            return "experience"
+        return "similar_work"
+    if category == "registration":
+        return "certificate"
+    if category == "technical":
+        if "iso" in combined or "certif" in combined:
+            return "certificate"
+        return "other"
+    if category == "legal":
+        if any(k in combined for k in ("epf", "epfo", "esi", "esic", "pan", "gst", "26as")):
+            return "certificate"
+        return "other"
+    return "other"
 
 
-def _are_duplicates(r1: dict[str, Any], r2: dict[str, Any]) -> bool:
-    """Determine whether two requirement records represent the same criterion."""
-    if r1.get("type") != r2.get("type"):
-        return False
-
-    req_type = r1.get("type", "other")
-    norm1 = normalize_for_match(r1.get("text", ""))
-    norm2 = normalize_for_match(r2.get("text", ""))
-
-    # Exact or near-exact clause text match
-    if norm1 and norm2 and norm1 == norm2:
-        return True
-    if norm1 and norm2 and len(min(norm1, norm2)) >= 25 and (norm1 in norm2 or norm2 in norm1):
-        return True
-
-    # Turnover & Experience: compare concrete values and drop null checklist repeats
-    if req_type in ("turnover", "experience"):
-        v1 = r1.get("value")
-        v2 = r2.get("value")
-        if v1 is not None and v2 is not None:
-            return v1 == v2
-        # One is concrete and one is null checklist duplicate
-        return True
-
-    # Certificate: compare normalized certificate name or detect checklist reference
-    if req_type == "certificate":
-        v1 = r1.get("value")
-        v2 = r2.get("value")
-        if v1 is not None and v2 is not None:
-            c1 = _normalize_cert_name(v1)
-            c2 = _normalize_cert_name(v2)
-            if c1 and c2 and (c1 == c2 or c1 in c2 or c2 in c1):
-                return True
-            return False
-        # One has concrete certificate name and the other is null; verify reference in text
-        concrete_val = v1 if v1 is not None else v2
-        null_text = norm2 if v1 is not None else norm1
-        c_norm = _normalize_cert_name(concrete_val)
-        return bool(c_norm and c_norm in null_text)
-
-    # Similar work / other: topic overlap check (e.g. blacklisting, local branch)
-    topics = [r"\b(black-?list|debar)", r"\bchennai\b", r"\b(earnest money|emd)\b", r"\bsimilar work"]
-    for pat in topics:
-        if re.search(pat, norm1) and re.search(pat, norm2):
+def _has_section_heading(page_text: str) -> bool:
+    for line in page_text.splitlines()[:8]:
+        stripped = line.strip()
+        if stripped and _SECTION_HEADING_RE.match(stripped):
             return True
-
     return False
-
-
-def _entry_score(req: dict[str, Any]) -> tuple[int, int, int]:
-    """Score quality to prioritize verified items with concrete values."""
-    has_val = 1 if req.get("value") is not None else 0
-    is_ver = 1 if req.get("verified") else 0
-    text_len = len(req.get("text", ""))
-    return (has_val, is_ver, text_len)
-
-
-def _merge_two_requirements(req1: dict[str, Any], req2: dict[str, Any]) -> dict[str, Any]:
-    """Merge duplicate requirements preserving the highest-quality clause and traceability."""
-    score1 = _entry_score(req1)
-    score2 = _entry_score(req2)
-    primary, secondary = (req1, req2) if score1 >= score2 else (req2, req1)
-
-    pages1 = req1.get("pages") or ([req1["page"]] if req1.get("page") else [])
-    pages2 = req2.get("pages") or ([req2["page"]] if req2.get("page") else [])
-    all_pages = sorted(list({p for p in pages1 + pages2 if isinstance(p, int) and p > 0}))
-
-    merged = dict(primary)
-    merged["mandatory"] = bool(req1.get("mandatory", True) or req2.get("mandatory", True))
-    if merged.get("value") is None and secondary.get("value") is not None:
-        merged["value"] = secondary["value"]
-    merged["verified"] = bool(req1.get("verified", False) or req2.get("verified", False))
-    if all_pages:
-        merged["pages"] = all_pages
-    return merged
-
-
-def deduplicate_requirements(requirements: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate exact and semantic near-duplicate requirements across pages and chunks."""
-    deduped: list[dict[str, Any]] = []
-    for req in requirements:
-        matched_idx = -1
-        for idx, existing in enumerate(deduped):
-            if _are_duplicates(existing, req):
-                matched_idx = idx
-                break
-        if matched_idx >= 0:
-            deduped[matched_idx] = _merge_two_requirements(deduped[matched_idx], req)
-        else:
-            item = dict(req)
-            if "pages" not in item and item.get("page"):
-                item["pages"] = [item["page"]]
-            deduped.append(item)
-    return deduped
 
 
 def read_pdf_pages(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
@@ -157,118 +125,203 @@ def read_pdf_pages(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
     return pages
 
 
-def normalize_for_match(text: str) -> str:
-    """Normalize whitespace, case, and line-wrap hyphens for clause verification."""
-    cleaned = text.replace("\u00ad", "")
-    cleaned = re.sub(r"-\s*\n\s*", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
-    return cleaned
-
-
-def verify_clause_on_page(clause: str, page_text: str) -> bool:
-    """Return True if the quoted clause appears on the given page text."""
-    if not clause or not page_text:
-        return False
-
-    norm_clause = normalize_for_match(clause)
-    norm_page = normalize_for_match(page_text)
-    if not norm_clause:
-        return False
-    if norm_clause in norm_page:
-        return True
-
-    # Secondary check normalizing hyphens/dashes to spaces
-    relaxed_clause = re.sub(r"\s+", " ", re.sub(r"[-–—]", " ", norm_clause)).strip()
-    relaxed_page = re.sub(r"\s+", " ", re.sub(r"[-–—]", " ", norm_page)).strip()
-    return relaxed_clause in relaxed_page
-
-
 def chunk_pages(
     pages: list[dict[str, Any]],
     max_chars: int = 18000,
     max_pages: int = 8,
+    overlap_pages: int = 1,
+    section_aware: bool = True,
 ) -> list[list[dict[str, Any]]]:
-    """Group PDF pages into bounded chunks for batched LLM calls."""
+    """Group PDF pages into bounded, section-aware chunks with small boundary overlap."""
+    if not pages:
+        return []
+
     chunks: list[list[dict[str, Any]]] = []
-    current_chunk: list[dict[str, Any]] = []
-    current_chars = 0
+    i = 0
+    n = len(pages)
 
-    for page in pages:
-        page_len = len(page.get("text", ""))
-        if current_chunk and (
-            len(current_chunk) >= max_pages or current_chars + page_len > max_chars
-        ):
-            chunks.append(current_chunk)
-            current_chunk = []
-            current_chars = 0
-        current_chunk.append(page)
-        current_chars += page_len
+    while i < n:
+        current_chunk: list[dict[str, Any]] = []
+        current_chars = 0
 
-    if current_chunk:
+        while i < n:
+            page = pages[i]
+            page_len = len(page.get("text", ""))
+
+            if current_chunk:
+                exceeds_limits = len(current_chunk) >= max_pages or (current_chars + page_len > max_chars)
+                # Prefer breaking cleanly right before a new section heading when chunk is >= 65% full
+                soft_section_break = (
+                    section_aware
+                    and (current_chars >= int(max_chars * 0.65) or len(current_chunk) >= max(2, max_pages - 1))
+                    and _has_section_heading(page.get("text", ""))
+                )
+                if exceeds_limits or soft_section_break:
+                    break
+
+            current_chunk.append(page)
+            current_chars += page_len
+            i += 1
+
         chunks.append(current_chunk)
+        if i >= n:
+            break
+
+        # Step back by overlap_pages (capped so we always advance at least 1 page)
+        step_back = min(max(0, overlap_pages), max(0, len(current_chunk) - 1))
+        i -= step_back
+
     return chunks
 
 
-def _normalize_requirement(raw: dict[str, Any], page_map: dict[int, str]) -> dict[str, Any]:
-    req_type = str(raw.get("type", "other")).strip().lower()
-    if req_type not in VALID_TYPES:
-        req_type = "other"
+def _normalize_candidate(raw: dict[str, Any]) -> dict[str, Any]:
+    category = str(raw.get("category", "") or "").strip().lower()
+    if category not in VALID_CATEGORIES:
+        # Map legacy type if LLM returned old schema
+        raw_t = str(raw.get("type", "other") or "other").strip().lower()
+        legacy_to_cat = {
+            "turnover": "financial",
+            "experience": "experience",
+            "similar_work": "experience",
+            "certificate": "registration",
+            "other": "other",
+        }
+        category = legacy_to_cat.get(raw_t, "other")
+
+    subcategory = str(raw.get("subcategory") or "").strip().lower().replace(" ", "_")
+    condition = str(raw.get("condition") or "").strip()
+    text = str(raw.get("text") or "").strip()
+
+    operator = raw.get("operator")
+    if operator is not None:
+        op_str = str(operator).strip()
+        operator = op_str if op_str in VALID_OPERATORS else None
 
     try:
         page_num = int(raw.get("page", 0))
     except (TypeError, ValueError):
         page_num = 0
 
-    text = str(raw.get("text", "")).strip()
-    mandatory = bool(raw.get("mandatory", True))
-    value = raw.get("value")
+    mandatory_raw = raw.get("mandatory")
+    mandatory = bool(mandatory_raw) if mandatory_raw is not None else True
 
-    if req_type in ("turnover", "experience") and value is not None:
+    value = raw.get("value")
+    legacy_type = _infer_legacy_type(category, subcategory, condition, text, raw.get("type"))
+
+    if legacy_type in ("turnover", "experience") and value is not None:
         try:
             value = int(float(value))
         except (TypeError, ValueError):
             value = None
 
-    page_text = page_map.get(page_num, "")
-    verified = verify_clause_on_page(text, page_text)
+    currency = raw.get("currency")
+    if currency is not None:
+        currency = str(currency).strip().upper() or None
+
+    unit = raw.get("unit")
+    if unit is not None:
+        unit = str(unit).strip().lower() or None
+
+    period = raw.get("period")
+    if period is not None:
+        period = str(period).strip() or None
+
+    ev_raw = raw.get("evidence_required")
+    evidence_required = [str(e).strip() for e in ev_raw if str(e).strip()] if isinstance(ev_raw, list) else []
 
     return {
-        "type": req_type,
+        "category": category,
+        "subcategory": subcategory or legacy_type,
+        "condition": condition or text[:100],
+        "type": legacy_type,
         "text": text,
-        "page": page_num,
-        "mandatory": mandatory,
+        "operator": operator,
         "value": value,
-        "verified": verified,
+        "currency": currency,
+        "unit": unit,
+        "period": period,
+        "mandatory": mandatory,
+        "evidence_required": evidence_required,
+        "page": page_num,
+        "source_references": [{"page": page_num, "text": text}] if text else [],
     }
 
 
-def extract_requirements_from_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Extract, verify, and deduplicate tender requirements from page dicts."""
+def extract_requirements_from_pages_with_stats(
+    pages: list[dict[str, Any]],
+    *,
+    max_chars: int = 18000,
+    max_pages: int = 8,
+    overlap_pages: int = 1,
+    use_semantic_llm: bool = True,
+) -> dict[str, Any]:
+    """Extract, validate, and deduplicate tender requirements with full pipeline stats."""
     page_map = {p["page"]: p["text"] for p in pages}
-    chunks = chunk_pages(pages)
+    chunks = chunk_pages(
+        pages,
+        max_chars=max_chars,
+        max_pages=max_pages,
+        overlap_pages=overlap_pages,
+    )
 
-    requirements: list[dict[str, Any]] = []
+    raw_candidates: list[dict[str, Any]] = []
     for chunk in chunks:
         formatted_pages = "\n\n".join(
-            f"[Page {p['page']}]\n{p['text']}" for p in chunk if p["text"].strip()
+            f"[Page {p['page']}]\n{p['text']}" for p in chunk if p.get("text", "").strip()
         )
         if not formatted_pages.strip():
             continue
 
         prompt = EXTRACTION_PROMPT.format(pages_text=formatted_pages)
-        parsed = ask_llm_json(prompt)
+        try:
+            parsed = ask_llm_json(prompt)
+        except Exception:
+            parsed = []
+
         if not isinstance(parsed, list):
             continue
 
         for item in parsed:
-            if isinstance(item, dict) and item.get("text"):
-                requirements.append(_normalize_requirement(item, page_map))
+            if isinstance(item, dict) and str(item.get("text", "")).strip():
+                raw_candidates.append(_normalize_candidate(item))
 
-    return deduplicate_requirements(requirements)
+    validation_result = validate_requirements(raw_candidates, page_map)
+    dedup_result = deduplicate_requirements_with_stats(
+        validation_result["validated"],
+        use_semantic_llm=use_semantic_llm,
+    )
+    consolidated = dedup_result["requirements"]
+    needs_review_items = [r for r in consolidated if r.get("validation_status") == "needs_review"]
+
+    stats = {
+        "raw_candidates": validation_result["raw_count"],
+        "validated_candidates": validation_result["validated_count"],
+        "duplicates_merged": dedup_result["duplicates_merged"],
+        "rejected_candidates": validation_result["rejected_count"],
+        "needs_review": len(needs_review_items),
+        "total_unique_requirements": len(consolidated),
+    }
+
+    return {
+        "requirements": consolidated,
+        "needs_review": needs_review_items,
+        "rejected": validation_result["rejected"],
+        "stats": stats,
+    }
 
 
-def extract_requirements_from_text(text: str, page_size: int = 15000) -> list[dict[str, Any]]:
-    """Extract and verify tender requirements from plain/HTML-stripped text."""
+def extract_requirements_from_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extract, validate, and deduplicate tender requirements from page dicts."""
+    return extract_requirements_from_pages_with_stats(pages)["requirements"]
+
+
+def extract_requirements_from_text_with_stats(
+    text: str,
+    page_size: int = 15000,
+    *,
+    use_semantic_llm: bool = True,
+) -> dict[str, Any]:
+    """Extract, validate, and deduplicate requirements from plain/HTML-stripped text."""
     cleaned = str(text or "").strip()
     if not cleaned:
         raise ValueError("No readable text found on the tender page.")
@@ -276,7 +329,12 @@ def extract_requirements_from_text(text: str, page_size: int = 15000) -> list[di
     pages: list[dict[str, Any]] = []
     for idx in range(0, len(cleaned), page_size):
         pages.append({"page": len(pages) + 1, "text": cleaned[idx : idx + page_size]})
-    return extract_requirements_from_pages(pages)
+    return extract_requirements_from_pages_with_stats(pages, use_semantic_llm=use_semantic_llm)
+
+
+def extract_requirements_from_text(text: str, page_size: int = 15000) -> list[dict[str, Any]]:
+    """Extract and verify tender requirements from plain/HTML-stripped text."""
+    return extract_requirements_from_text_with_stats(text, page_size=page_size)["requirements"]
 
 
 _DEADLINE_LINE_RE = re.compile(
@@ -335,11 +393,20 @@ def extract_deadline_from_pdf(pdf_source: str | Path | bytes) -> str | None:
     return extract_tender_deadline(sample)
 
 
-def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
-    """Extract and verify tender requirements from a PDF."""
+def extract_requirements_with_stats(
+    pdf_source: str | Path | bytes,
+    *,
+    use_semantic_llm: bool = True,
+) -> dict[str, Any]:
+    """Extract, validate, and deduplicate requirements from a PDF with pipeline statistics."""
     pages = read_pdf_pages(pdf_source)
     if not any(p.get("text", "").strip() for p in pages):
         raise ValueError(
             "No selectable text found in this PDF (it may be scanned or blank). OCR is not supported."
         )
-    return extract_requirements_from_pages(pages)
+    return extract_requirements_from_pages_with_stats(pages, use_semantic_llm=use_semantic_llm)
+
+
+def extract_requirements(pdf_source: str | Path | bytes) -> list[dict[str, Any]]:
+    """Extract and verify tender requirements from a PDF."""
+    return extract_requirements_with_stats(pdf_source)["requirements"]
